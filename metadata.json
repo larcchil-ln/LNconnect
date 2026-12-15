@@ -1,0 +1,6 @@
+{
+  "name": "LNConnect",
+  "description": "Aplikasi komunikasi native dengan chat realtime, voice & video call jernih berbasis Cloudflare.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,53 @@
+<resources>
+    <string name="app_name">LNConnect</string>
+    <string name="tagline">Ngobrol. Telepon. Terhubung.</string>
+    <string name="shortcut_new_chat_short">Chat Baru</string>
+    <string name="shortcut_new_chat_long">Mulai Chat Baru</string>
+    <string name="shortcut_status_short">Status</string>
+    <string name="shortcut_status_long">Lihat Status Terbaru</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Lewati</string>
+    <string name="onboarding_next">Lanjut</string>
+    <string name="onboarding_start">Mulai</string>
+    <string name="onboarding_title_1">Chat Cepat &amp; Aman</string>
+    <string name="onboarding_desc_1">Pesan terkirim instan dengan sinkronisasi otomatis dan penyimpanan terenkripsi di perangkatmu.</string>
+    <string name="onboarding_title_2">Voice &amp; Video Call Jernih</string>
+    <string name="onboarding_desc_2">Terhubung tatap muka atau suara berkualitas HD dengan koneksi adaptif yang tetap stabil.</string>
+    <string name="onboarding_title_3">Kirim Foto, Video &amp; Voice Note</string>
+    <string name="onboarding_desc_3">Bagikan momen tajam, rekaman suara dengan gelombang interaktif, hingga dokumen penting.</string>
+    <string name="notif_perm_title">Aktifkan Notifikasi</string>
+    <string name="notif_perm_desc">Jangan lewatkan pesan penting atau panggilan masuk dari teman dan timmu.</string>
+    <string name="notif_perm_allow">Izinkan Notifikasi</string>
+    <string name="notif_perm_later">Nanti Saja</string>
+
+    <!-- Auth -->
+    <string name="auth_welcome">Selamat datang</string>
+    <string name="auth_subtitle">Masuk atau buat akun baru tanpa perlu email.</string>
+    <string name="auth_tab_login">Masuk</string>
+    <string name="auth_tab_register">Daftar</string>
+    <string name="auth_username">Username</string>
+    <string name="auth_display_name">Nama Tampilan</string>
+    <string name="auth_password">Kata Sandi</string>
+    <string name="auth_login_cta">Masuk ke LNConnect</string>
+    <string name="auth_register_cta">Buat Akun</string>
+    <string name="auth_forgot_password">Lupa kata sandi? Gunakan kode pemulihan</string>
+    <string name="auth_server_setup">Hubungkan ke Server</string>
+    <string name="auth_server_connected">Server Terhubung</string>
+    <string name="auth_server_missing">Server Belum Terhubung</string>
+    <string name="recovery_title">Kode Pemulihan 12 Kata</string>
+    <string name="recovery_subtitle">Simpan 12 kata ini di tempat aman. Kode ini hanya ditampilkan sekali dan dibutuhkan untuk mereset kata sandi.</string>
+    <string name="recovery_copy">Salin Kode</string>
+    <string name="recovery_copied">Kode pemulihan disalin ke papan klip</string>
+    <string name="recovery_confirm_check">Saya sudah mencatat dan menyimpan kode pemulihan ini</string>
+    <string name="recovery_continue">Masuk ke LNConnect</string>
+
+    <!-- Navigation & Home -->
+    <string name="nav_chat">Chat</string>
+    <string name="nav_status">Status</string>
+    <string name="nav_calls">Panggilan</string>
+    <string name="nav_profile">Profil</string>
+    <string name="cd_app_logo">Logo LNConnect</string>
+    <string name="cd_toggle_password">Tampilkan atau sembunyikan kata sandi</string>
+    <string name="cd_back">Kembali</string>
+</resources>

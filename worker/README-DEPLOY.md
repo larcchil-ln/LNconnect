@@ -1,0 +1,58 @@
+# Panduan Deploy Backend Cloudflare LNConnect
+
+Ikuti langkah berurutan berikut untuk menyiapkan dan mendeploy backend **LNConnect** di akun Cloudflare milikmu.
+
+## Prasyarat
+- Akun Cloudflare (Workers Paid disarankan untuk Durable Objects & Cron)
+- Node.js 20+ dan `npm`
+
+## Langkah 1 — Masuk & Instal Dependensi
+```bash
+cd worker
+npm install
+npx wrangler login
+```
+
+## Langkah 2 — Buat Database D1
+```bash
+npx wrangler d1 create lnconnect-db
+```
+Salin nilai `database_id` dari output terminal, lalu tempel ke `worker/wrangler.toml` pada `database_id = "..."`.
+
+Jalankan skema SQL ke D1 (remote):
+```bash
+npx wrangler d1 execute lnconnect-db --remote --file=./schema.sql
+```
+
+## Langkah 3 — Buat Bucket R2 (Privat)
+```bash
+npx wrangler r2 bucket create lnconnect-media
+```
+> Jangan aktifkan akses publik R2. Semua file dikirim melalui Worker dengan pengecekan otorisasi anggota chat.
+
+## Langkah 4 — Buat KV Namespace (Rate Limit)
+```bash
+npx wrangler kv namespace create RATE_LIMIT_KV
+```
+Salin nilai `id` dari output terminal, lalu tempel ke `worker/wrangler.toml` pada `id = "..."`.
+
+## Langkah 5 — Set Secret Wajib
+Buat secret acak yang kuat (minimal 32 karakter) untuk penandatanganan JWT:
+```bash
+npx wrangler secret put JWT_SECRET
+```
+*(Opsional untuk fase selanjutnya)*:
+- Fase 5 (WebRTC TURN): `npx wrangler secret put TURN_KEY_ID` dan `TURN_API_TOKEN`
+- Fase 6 (FCM Push): `npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON`
+
+## Langkah 6 — Deploy Worker
+```bash
+npx wrangler deploy
+```
+Catat URL Worker yang muncul (contoh: `https://lnconnect-api.<subdomain>.workers.dev`).
+
+## Langkah 7 — Uji Cepat
+```bash
+curl https://lnconnect-api.<subdomain>.workers.dev/api/health
+```
+Pastikan respons JSON berisi `{"ok":true,"service":"lnconnect-api","version":"1.0.0"}`.

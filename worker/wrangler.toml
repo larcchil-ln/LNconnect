@@ -1,0 +1,32 @@
+name = "lnconnect-api"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://lnconnect.app,http://localhost"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lnconnect-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "MEDIA_BUCKET"
+bucket_name = "lnconnect-media"
+
+[[kv_namespaces]]
+binding = "RATE_LIMIT_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[durable_objects]
+bindings = [
+  { name = "USER_HUB", class_name = "UserHub" },
+  { name = "CALL_ROOM", class_name = "CallRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserHub", "CallRoom"]
+
+[triggers]
+crons = ["*/5 * * * *"]

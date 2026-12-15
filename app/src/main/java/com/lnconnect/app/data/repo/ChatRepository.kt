@@ -1,0 +1,568 @@
+package com.lnconnect.app.data.repo
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.lnconnect.app.data.api.ChatApi
+import com.lnconnect.app.data.api.ChatDto
+import com.lnconnect.app.data.api.ChatPrefsRequest
+import com.lnconnect.app.data.api.DeliveredRequest
+import com.lnconnect.app.data.api.MessageDto
+import com.lnconnect.app.data.api.PeerUserDto
+import com.lnconnect.app.data.api.ReadRequest
+import com.lnconnect.app.data.api.SearchMessageHitDto
+import com.lnconnect.app.data.api.SendMessageRequest
+import com.lnconnect.app.data.api.StartChatRequest
+import com.lnconnect.app.data.db.ChatDao
+import com.lnconnect.app.data.db.ChatEntity
+import com.lnconnect.app.data.db.LocalSearchHit
+import com.lnconnect.app.data.db.MessageDeliveryStatus
+import com.lnconnect.app.data.db.MessageEntity
+import com.lnconnect.app.data.db.OutboxEntity
+import com.lnconnect.app.data.local.CryptoTokenStore
+import com.lnconnect.app.data.upload.OutboxSyncWorker
+import com.lnconnect.app.data.ws.RealtimeSocketClient
+import com.lnconnect.app.data.ws.SocketState
+import com.lnconnect.app.data.ws.WsEvent
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class ChatRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val chatApi: ChatApi,
+    private val chatDao: ChatDao,
+    private val authRepository: AuthRepository,
+    private val tokenStore: CryptoTokenStore,
+    private val socketClient: RealtimeSocketClient
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val outboxMutex = Mutex()
+    private val typingClearJobs = ConcurrentHashMap<String, Job>()
+
+    @Volatile
+    private var openChatId: String? = null
+
+    val activeChatsFlow: Flow<List<ChatEntity>> = chatDao.observeActiveChats()
+    val archivedChatsFlow: Flow<List<ChatEntity>> = chatDao.observeArchivedChats()
+    val archivedCountFlow: Flow<Int> = chatDao.observeArchivedCount()
+    val totalUnreadFlow: Flow<Int> = chatDao.observeTotalUnreadCount().map { it ?: 0 }
+    val outboxCountFlow: Flow<Int> = chatDao.observeOutboxCount()
+    val socketState: StateFlow<SocketState> = socketClient.socketState
+    val isNetworkAvailable: StateFlow<Boolean> = socketClient.isNetworkAvailable
+
+    init {
+        observeSessionLifecycle()
+        observeRealtimeEvents()
+    }
+
+    private fun observeSessionLifecycle() {
+        scope.launch {
+            authRepository.sessionStatus.collect { status ->
+                when (status) {
+                    is SessionStatus.Authenticated -> {
+                        socketClient.start()
+                        refreshChats()
+                        flushOutbox()
+                    }
+                    SessionStatus.Unauthenticated -> {
+                        socketClient.stop()
+                        chatDao.deleteAllOutbox()
+                        chatDao.deleteAllMessages()
+                        chatDao.deleteAllChats()
+                    }
+                    SessionStatus.Checking -> Unit
+                }
+            }
+        }
+    }
+
+    private fun observeRealtimeEvents() {
+        scope.launch {
+            socketClient.events.collect { event ->
+                when (event) {
+                    WsEvent.Connected -> {
+                        // Self-healing sync on reconnect
+                        flushOutbox()
+                        refreshChats()
+                        openChatId?.let { activeId ->
+                            syncLatestMessages(activeId)
+                            markChatRead(activeId)
+                        }
+                    }
+                    WsEvent.AuthUnauthorized -> {
+                        if (authRepository.refreshAccessToken()) {
+                            socketClient.reconnectNow()
+                        }
+                    }
+                    is WsEvent.MessageNew -> handleIncomingMessage(event.message)
+                    is WsEvent.ReceiptUpdate -> handleReceiptUpdate(event)
+                    is WsEvent.TypingUpdate -> handleTypingUpdate(event)
+                    is WsEvent.PresenceUpdate -> {
+                        chatDao.updatePeerPresence(event.userId, event.online, event.lastSeen)
+                    }
+                    WsEvent.Disconnected -> Unit
+                }
+            }
+        }
+    }
+
+    fun observeChat(chatId: String): Flow<ChatEntity?> = chatDao.observeChat(chatId)
+
+    fun observeMessages(chatId: String): Flow<List<MessageEntity>> = chatDao.observeMessages(chatId)
+
+    suspend fun setOpenChat(chatId: String?) {
+        openChatId = chatId
+        if (chatId != null) {
+            chatDao.clearUnreadCount(chatId)
+            markChatRead(chatId)
+        }
+    }
+
+    fun sendTyping(chatId: String, activity: String) {
+        socketClient.sendTyping(chatId, activity)
+    }
+
+    suspend fun saveDraft(chatId: String, draft: String) {
+        chatDao.updateDraft(chatId, draft)
+    }
+
+    fun closeChatRoom(chatId: String, draft: String) {
+        if (openChatId == chatId) {
+            openChatId = null
+        }
+        socketClient.sendTyping(chatId, "idle")
+        scope.launch {
+            chatDao.updateDraft(chatId, draft)
+        }
+    }
+
+    suspend fun searchUsers(query: String): ApiResult<List<PeerUserDto>> {
+        return try {
+            val resp = chatApi.searchUsers(query.trim())
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                ApiResult.Success(body.users)
+            } else {
+                ApiResult.Error("Gagal mencari pengguna (${resp.code()})")
+            }
+        } catch (_: IOException) {
+            ApiResult.Error("Periksa koneksi internetmu.")
+        } catch (e: Exception) {
+            ApiResult.Error(e.message ?: "Gagal mencari pengguna.")
+        }
+    }
+
+    suspend fun startDmChat(peerUserId: String): ApiResult<ChatEntity> {
+        return try {
+            val resp = chatApi.startChat(StartChatRequest(peerUserId))
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                val existing = chatDao.getChatById(body.chat.id)
+                val entity = body.chat.toEntity(existing)
+                chatDao.upsertChat(entity)
+                ApiResult.Success(entity)
+            } else {
+                ApiResult.Error("Tidak dapat membuka percakapan (${resp.code()})")
+            }
+        } catch (_: IOException) {
+            ApiResult.Error("Koneksi internet terputus.")
+        } catch (e: Exception) {
+            ApiResult.Error(e.message ?: "Gagal memulai chat.")
+        }
+    }
+
+    suspend fun refreshChats(): ApiResult<Unit> {
+        return try {
+            val resp = chatApi.getChats()
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                val mapped = body.chats.map { dto ->
+                    val existing = chatDao.getChatById(dto.id)
+                    dto.toEntity(existing)
+                }
+                chatDao.upsertChats(mapped)
+                ApiResult.Success(Unit)
+            } else {
+                ApiResult.Error("Gagal memuat daftar chat (${resp.code()})")
+            }
+        } catch (_: IOException) {
+            ApiResult.Error("Sedang offline — menampilkan chat tersimpan.")
+        } catch (e: Exception) {
+            ApiResult.Error(e.message ?: "Gagal menyinkronkan chat.")
+        }
+    }
+
+    suspend fun syncLatestMessages(chatId: String, cursor: Long? = null): ApiResult<Long?> {
+        return try {
+            val resp = chatApi.getMessages(chatId = chatId, cursor = cursor, limit = 40)
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                val entities = body.messages.map { it.toEntity() }
+                // Populate reply snippets from local cache where available
+                val enriched = entities.map { msg ->
+                    if (msg.replyToId != null) {
+                        val ref = entities.firstOrNull { it.id == msg.replyToId }
+                            ?: chatDao.getMessageById(msg.replyToId)
+                        if (ref != null) {
+                            msg.copy(replyToSender = ref.senderName, replyToBody = ref.body)
+                        } else msg
+                    } else msg
+                }
+                chatDao.upsertMessages(enriched)
+
+                val myId = tokenStore.getTokens()?.userId
+                if (myId != null) {
+                    val toDeliver = body.messages
+                        .filter { it.senderId != myId && it.status == "sent" }
+                        .map { it.id }
+                    if (toDeliver.isNotEmpty()) {
+                        runCatching { chatApi.markDelivered(DeliveredRequest(toDeliver)) }
+                    }
+                }
+                ApiResult.Success(body.nextCursor)
+            } else {
+                ApiResult.Error("Gagal memuat pesan (${resp.code()})")
+            }
+        } catch (_: IOException) {
+            ApiResult.Error("Offline — menampilkan riwayat tersimpan.")
+        } catch (e: Exception) {
+            ApiResult.Error(e.message ?: "Gagal memuat pesan.")
+        }
+    }
+
+    suspend fun sendTextMessage(
+        chatId: String,
+        text: String,
+        replyTo: MessageEntity? = null
+    ) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+
+        val tokens = tokenStore.getTokens() ?: return
+        val me = authRepository.sessionStatus.value as? SessionStatus.Authenticated
+        val myName = me?.user?.displayName ?: "Saya"
+        val clientId = UUID.randomUUID().toString()
+        val nowMs = System.currentTimeMillis()
+
+        val optimistic = MessageEntity(
+            id = clientId,
+            chatId = chatId,
+            senderId = tokens.userId,
+            senderName = myName,
+            type = "text",
+            body = trimmed,
+            replyToId = replyTo?.id,
+            replyToSender = replyTo?.senderName,
+            replyToBody = replyTo?.body,
+            status = MessageDeliveryStatus.SENDING.name,
+            createdAt = nowMs,
+            isOutbox = true
+        )
+        val outboxItem = OutboxEntity(
+            clientId = clientId,
+            chatId = chatId,
+            type = "text",
+            body = trimmed,
+            replyToId = replyTo?.id,
+            createdAt = nowMs
+        )
+
+        chatDao.insertOutgoingOptimistic(optimistic, outboxItem)
+        socketClient.sendTyping(chatId, "idle")
+
+        scope.launch {
+            val allDone = flushOutbox()
+            if (!allDone) {
+                scheduleOutboxWorker()
+            }
+        }
+    }
+
+    suspend fun retryMessage(messageId: String) {
+        val msg = chatDao.getMessageById(messageId) ?: return
+        chatDao.updateMessageStatus(messageId, MessageDeliveryStatus.SENDING.name)
+        chatDao.enqueueOutbox(
+            OutboxEntity(
+                clientId = msg.id,
+                chatId = msg.chatId,
+                type = msg.type,
+                body = msg.body,
+                replyToId = msg.replyToId,
+                createdAt = msg.createdAt
+            )
+        )
+        if (!flushOutbox()) {
+            scheduleOutboxWorker()
+        }
+    }
+
+    suspend fun flushOutbox(): Boolean = outboxMutex.withLock {
+        val pending = chatDao.getPendingOutbox()
+        if (pending.isEmpty()) return@withLock true
+
+        var allSuccess = true
+        for (item in pending) {
+            try {
+                val resp = chatApi.sendMessage(
+                    SendMessageRequest(
+                        chatId = item.chatId,
+                        clientId = item.clientId,
+                        type = item.type,
+                        body = item.body,
+                        replyTo = item.replyToId
+                    )
+                )
+                val body = resp.body()
+                if (resp.isSuccessful && body != null) {
+                    val existing = chatDao.getMessageById(item.clientId)
+                    val synced = body.message.toEntity().copy(
+                        replyToSender = existing?.replyToSender,
+                        replyToBody = existing?.replyToBody,
+                        isOutbox = false
+                    )
+                    chatDao.upsertMessage(synced)
+                    chatDao.removeOutbox(item.clientId)
+                    chatDao.updateChatLastMessageStatus(listOf(synced.id), synced.status)
+                } else if (resp.code() in 400..499 && resp.code() != 401 && resp.code() != 429) {
+                    chatDao.updateMessageStatus(item.clientId, MessageDeliveryStatus.FAILED.name)
+                    chatDao.removeOutbox(item.clientId)
+                } else {
+                    chatDao.recordOutboxFailure(item.clientId, "HTTP ${resp.code()}")
+                    allSuccess = false
+                }
+            } catch (e: Exception) {
+                chatDao.recordOutboxFailure(item.clientId, e.message)
+                allSuccess = false
+                break // Preserve FIFO order
+            }
+        }
+        allSuccess
+    }
+
+    private fun scheduleOutboxWorker() {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<OutboxSyncWorker>()
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            OutboxSyncWorker.UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            request
+        )
+    }
+
+    suspend fun togglePin(chatId: String, targetPinned: Boolean): ApiResult<Unit> {
+        if (targetPinned && chatDao.getPinnedCount() >= 3) {
+            return ApiResult.Error("Maksimal 3 chat dapat disematkan.")
+        }
+        chatDao.setPinned(chatId, targetPinned)
+        return updateServerPrefs(chatId, ChatPrefsRequest(pinned = targetPinned))
+    }
+
+    suspend fun toggleArchive(chatId: String, archived: Boolean): ApiResult<Unit> {
+        chatDao.setArchived(chatId, archived)
+        return updateServerPrefs(chatId, ChatPrefsRequest(archived = archived))
+    }
+
+    suspend fun toggleMute(chatId: String, muted: Boolean): ApiResult<Unit> {
+        chatDao.setMuted(chatId, muted)
+        return updateServerPrefs(chatId, ChatPrefsRequest(muted = muted))
+    }
+
+    suspend fun deleteChat(chatId: String): ApiResult<Unit> {
+        chatDao.clearChatMessages(chatId)
+        chatDao.deleteChat(chatId)
+        return try {
+            val resp = chatApi.deleteChat(chatId)
+            if (resp.isSuccessful) ApiResult.Success(Unit) else ApiResult.Error("Gagal menghapus di server")
+        } catch (_: Exception) {
+            ApiResult.Error("Dihapus secara lokal; akan disinkronkan saat online.")
+        }
+    }
+
+    private suspend fun updateServerPrefs(chatId: String, req: ChatPrefsRequest): ApiResult<Unit> {
+        return try {
+            val resp = chatApi.updatePrefs(chatId, req)
+            if (resp.isSuccessful) ApiResult.Success(Unit)
+            else ApiResult.Error("Gagal menyimpan pengaturan chat (${resp.code()})")
+        } catch (_: Exception) {
+            ApiResult.Error("Tersimpan lokal (sedang offline).")
+        }
+    }
+
+    suspend fun markChatRead(chatId: String) {
+        val myId = tokenStore.getTokens()?.userId ?: return
+        val unreadIds = chatDao.getUnreadIncomingIds(chatId, myId)
+        if (unreadIds.isNotEmpty()) {
+            chatDao.updateMessagesStatus(unreadIds, MessageDeliveryStatus.READ.name)
+        }
+        chatDao.clearUnreadCount(chatId)
+        runCatching {
+            chatApi.markRead(ReadRequest(chatId = chatId, lastMessageId = unreadIds.firstOrNull()))
+        }
+    }
+
+    suspend fun searchLocal(query: String): List<LocalSearchHit> {
+        val cleaned = query.trim().replace("\"", "")
+        if (cleaned.length < 2) return emptyList()
+        return runCatching {
+            chatDao.searchMessagesFts("$cleaned*")
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun searchRemote(query: String): List<SearchMessageHitDto> {
+        val cleaned = query.trim()
+        if (cleaned.length < 2) return emptyList()
+        return runCatching {
+            val resp = chatApi.searchMessages(cleaned)
+            if (resp.isSuccessful) resp.body()?.results.orEmpty() else emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun handleIncomingMessage(dto: MessageDto) {
+        val myId = tokenStore.getTokens()?.userId
+        val existingChat = chatDao.getChatById(dto.chatId)
+        val existingMsg = chatDao.getMessageById(dto.id)
+        val replyRef = dto.replyTo?.let { chatDao.getMessageById(it) }
+
+        val entity = dto.toEntity().copy(
+            replyToSender = replyRef?.senderName ?: existingMsg?.replyToSender,
+            replyToBody = replyRef?.body ?: existingMsg?.replyToBody,
+            isOutbox = false
+        )
+        chatDao.upsertMessage(entity)
+
+        val isFromPeer = dto.senderId != myId
+        val isCurrentlyOpen = openChatId == dto.chatId
+
+        if (existingChat != null) {
+            val nextUnread = when {
+                !isFromPeer -> existingChat.unreadCount
+                isCurrentlyOpen -> 0
+                else -> existingChat.unreadCount + 1
+            }
+            chatDao.upsertChat(
+                existingChat.copy(
+                    lastMessageId = dto.id,
+                    lastMessageText = dto.body,
+                    lastMessageTime = dto.createdAt,
+                    lastMessageSenderId = dto.senderId,
+                    lastMessageStatus = entity.status,
+                    unreadCount = nextUnread,
+                    archived = false,
+                    typingLabel = if (isFromPeer) null else existingChat.typingLabel
+                )
+            )
+        } else {
+            refreshChats()
+        }
+
+        if (isFromPeer) {
+            if (isCurrentlyOpen) {
+                markChatRead(dto.chatId)
+            } else {
+                runCatching { chatApi.markDelivered(DeliveredRequest(listOf(dto.id))) }
+            }
+        }
+    }
+
+    private suspend fun handleReceiptUpdate(event: WsEvent.ReceiptUpdate) {
+        val targetStatus = MessageDeliveryStatus.fromApi(event.status)
+        val idsToAdvance = mutableListOf<String>()
+        for (id in event.messageIds) {
+            val existing = chatDao.getMessageById(id) ?: continue
+            val currentRank = runCatching {
+                MessageDeliveryStatus.valueOf(existing.status).rank
+            }.getOrDefault(0)
+            if (targetStatus.rank > currentRank) {
+                idsToAdvance.add(id)
+            }
+        }
+        if (idsToAdvance.isNotEmpty()) {
+            chatDao.updateMessagesStatus(idsToAdvance, targetStatus.name)
+            chatDao.updateChatLastMessageStatus(idsToAdvance, targetStatus.name)
+        }
+    }
+
+    private suspend fun handleTypingUpdate(event: WsEvent.TypingUpdate) {
+        val myId = tokenStore.getTokens()?.userId
+        if (event.userId == myId) return
+
+        val label = when (event.activity) {
+            "typing" -> "sedang mengetik..."
+            "recording" -> "merekam suara..."
+            else -> null
+        }
+        chatDao.updateTyping(event.chatId, label)
+
+        typingClearJobs[event.chatId]?.cancel()
+        if (label != null) {
+            typingClearJobs[event.chatId] = scope.launch {
+                delay(4_200)
+                chatDao.updateTyping(event.chatId, null)
+            }
+        }
+    }
+
+    private fun ChatDto.toEntity(existing: ChatEntity?) = ChatEntity(
+        id = id,
+        type = type,
+        title = title,
+        peerUserId = peerUserId,
+        peerUsername = peerUsername,
+        peerDisplayName = peerDisplayName,
+        peerAvatarKey = peerAvatarKey,
+        peerOnline = peerOnline,
+        peerLastSeen = peerLastSeen,
+        lastMessageId = lastMessageId,
+        lastMessageText = lastMessageText,
+        lastMessageTime = lastMessageTime,
+        lastMessageSenderId = lastMessageSenderId,
+        lastMessageStatus = lastMessageStatus?.let { MessageDeliveryStatus.fromApi(it).name },
+        unreadCount = unreadCount,
+        pinned = pinned,
+        archived = archived,
+        muted = muted,
+        draftText = existing?.draftText.orEmpty(),
+        typingLabel = existing?.typingLabel
+    )
+
+    private fun MessageDto.toEntity() = MessageEntity(
+        id = id,
+        chatId = chatId,
+        senderId = senderId,
+        senderName = senderName,
+        type = type,
+        body = body,
+        replyToId = replyTo,
+        status = MessageDeliveryStatus.fromApi(status).name,
+        createdAt = createdAt,
+        editedAt = editedAt,
+        deletedAt = deletedAt,
+        isOutbox = false
+    )
+}

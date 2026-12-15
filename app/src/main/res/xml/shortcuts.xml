@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_chat"
+        android:enabled="true"
+        android:icon="@drawable/ic_splash_logo"
+        android:shortcutShortLabel="@string/shortcut_new_chat_short"
+        android:shortcutLongLabel="@string/shortcut_new_chat_long">
+        <intent
+            android:action="com.lnconnect.app.ACTION_NEW_CHAT"
+            android:targetPackage="com.lnconnect.app"
+            android:targetClass="com.lnconnect.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="status"
+        android:enabled="true"
+        android:icon="@drawable/ic_splash_logo"
+        android:shortcutShortLabel="@string/shortcut_status_short"
+        android:shortcutLongLabel="@string/shortcut_status_long">
+        <intent
+            android:action="com.lnconnect.app.ACTION_STATUS"
+            android:targetPackage="com.lnconnect.app"
+            android:targetClass="com.lnconnect.app.MainActivity" />
+    </shortcut>
+</shortcuts>

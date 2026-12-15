@@ -1,0 +1,96 @@
+package com.lnconnect.app.di
+
+import android.content.Context
+import androidx.room.Room
+import com.lnconnect.app.BuildConfig
+import com.lnconnect.app.data.api.AuthApi
+import com.lnconnect.app.data.api.AuthHeaderInterceptor
+import com.lnconnect.app.data.api.ChatApi
+import com.lnconnect.app.data.api.DynamicBaseUrlInterceptor
+import com.lnconnect.app.data.db.ChatDao
+import com.lnconnect.app.data.db.LNConnectDatabase
+import com.lnconnect.app.data.db.UserDao
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.TimeUnit
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+
+    @Provides
+    @Singleton
+    fun provideJson(): Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        isLenient = true
+    }
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(
+        dynamicBaseUrlInterceptor: DynamicBaseUrlInterceptor,
+        authHeaderInterceptor: AuthHeaderInterceptor
+    ): OkHttpClient {
+        val logging = HttpLoggingInterceptor().apply {
+            // Never log headers/bodies to keep tokens and passwords out of logs
+            level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC
+            else HttpLoggingInterceptor.Level.NONE
+        }
+        return OkHttpClient.Builder()
+            .addInterceptor(dynamicBaseUrlInterceptor)
+            .addInterceptor(authHeaderInterceptor)
+            .addInterceptor(logging)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    fun provideRetrofit(
+        okHttpClient: OkHttpClient,
+        json: Json
+    ): Retrofit {
+        return Retrofit.Builder()
+            .baseUrl("https://placeholder.lnconnect.invalid/")
+            .client(okHttpClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    fun provideAuthApi(retrofit: Retrofit): AuthApi = retrofit.create(AuthApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideChatApi(retrofit: Retrofit): ChatApi = retrofit.create(ChatApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideDatabase(@ApplicationContext context: Context): LNConnectDatabase {
+        return Room.databaseBuilder(
+            context,
+            LNConnectDatabase::class.java,
+            "lnconnect.db"
+        ).fallbackToDestructiveMigration(dropAllTables = true).build()
+    }
+
+    @Provides
+    fun provideUserDao(database: LNConnectDatabase): UserDao = database.userDao()
+
+    @Provides
+    fun provideChatDao(database: LNConnectDatabase): ChatDao = database.chatDao()
+}
