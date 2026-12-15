@@ -16,7 +16,7 @@ bucket_name = "lnconnect-media"
 
 [[kv_namespaces]]
 binding = "RATE_LIMIT_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "f0a207ad205e44a98580c4d5924e642e"
 
 [durable_objects]
 bindings = [
