@@ -8,7 +8,7 @@ ALLOWED_ORIGINS = "https://lnconnect.app,http://localhost"
 [[d1_databases]]
 binding = "DB"
 database_name = "lnconnect-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "ab2457f2-8dc2-42ff-93d3-88b698466cbb"
 
 [[r2_buckets]]
 binding = "MEDIA_BUCKET"
