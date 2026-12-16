@@ -1,7 +1,11 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import android.graphics.Outline
 import android.net.Uri
+import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -72,7 +76,6 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.lnconnect.app.R
@@ -93,79 +96,6 @@ import java.util.Locale
 @InstallIn(SingletonComponent::class)
 interface InlineVideoEntryPoint {
     fun okHttpClient(): OkHttpClient
-}
-
-@Composable
-fun ChatWallpaperBackground(
-    wallpaperKey: String?,
-    modifier: Modifier = Modifier
-) {
-    val colors = LNTheme.colors
-    if (wallpaperKey.isNullOrBlank()) return
-
-    if (wallpaperKey == "preset:ocean_mist" || wallpaperKey == "preset:ocean_mist_light") {
-        Box(modifier = modifier) {
-            Image(
-                painter = painterResource(id = R.drawable.lnconnect_ocean_mist_wallpaper),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.background.copy(alpha = if (colors.isDark) 0.36f else 0.14f))
-            )
-        }
-    } else if (wallpaperKey.startsWith("preset:")) {
-        val brush = when (wallpaperKey) {
-            "preset:forest" -> if (colors.isDark) {
-                Brush.linearGradient(listOf(Color(0xFF042219), Color(0xFF073B2B), Color(0xFF0D5942)))
-            } else {
-                Brush.linearGradient(listOf(Color(0xFFEDF7F2), Color(0xFFD8EFE4), Color(0xFFC5E6D6)))
-            }
-            "preset:emerald" -> if (colors.isDark) {
-                Brush.linearGradient(listOf(Color(0xFF042A1E), Color(0xFF07573E), Color(0xFF0D825D)))
-            } else {
-                Brush.linearGradient(listOf(Color(0xFFE7FAF0), Color(0xFFCDF4DF), Color(0xFFB5ECD0)))
-            }
-            "preset:mint" -> if (colors.isDark) {
-                Brush.linearGradient(listOf(Color(0xFF042624), Color(0xFF084B46), Color(0xFF0F766D)))
-            } else {
-                Brush.linearGradient(listOf(Color(0xFFE6FBF7), Color(0xFFCAF5EC), Color(0xFFB2EDE2)))
-            }
-            "preset:deep_teal", "preset:ocean" -> if (colors.isDark) {
-                Brush.linearGradient(listOf(Color(0xFF031F23), Color(0xFF073E44), Color(0xFF0F646B)))
-            } else {
-                Brush.linearGradient(listOf(Color(0xFFE2F3F4), Color(0xFFC7E7EA), Color(0xFFAFDCE0)))
-            }
-            "preset:aurora" -> Brush.linearGradient(
-                listOf(Color(0xFF072B27), Color(0xFF0B4E47), Color(0xFF107A69))
-            )
-            "preset:midnight" -> Brush.verticalGradient(
-                listOf(Color(0xFF051310), Color(0xFF0B241E), Color(0xFF04100D))
-            )
-            "preset:rose" -> Brush.linearGradient(
-                listOf(Color(0xFF063235), Color(0xFF0E5A5E), Color(0xFF082226))
-            )
-            else -> colors.primaryBrush
-        }
-        Box(modifier = modifier.background(brush))
-    } else {
-        Box(modifier = modifier) {
-            AsyncImage(
-                model = MediaHelper.buildMediaRequestUrl(wallpaperKey),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.background.copy(alpha = if (colors.isDark) 0.45f else 0.22f))
-            )
-        }
-    }
 }
 
 @Composable
@@ -237,7 +167,7 @@ fun MessageMediaContent(
 
     when (message.type) {
         "image" -> {
-            // Sharp, borderless modern photo presentation (no rounded clipping)
+            // Foto bersih: hanya gambarnya, tanpa frame/latar berwarna
             val ratio = if (meta != null && meta.width > 0 && meta.height > 0) {
                 (meta.width.toFloat() / meta.height.toFloat()).coerceIn(0.62f, 1.65f)
             } else 1.2f
@@ -246,7 +176,7 @@ fun MessageMediaContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(ratio)
-                    .background(colors.elevated)
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable(enabled = model != null) { onOpenImage(message) }
                     .testTag("photo_message_image")
             ) {
@@ -284,10 +214,20 @@ fun MessageMediaContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(ratio)
-                        .background(Color(0xFF061B17))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black)
                         .clickable(enabled = model != null) { onOpenVideo(message) },
                     contentAlignment = Alignment.Center
                 ) {
+                    if (model != null) {
+                        // Thumbnail frame video (coil-video), bukan kotak polos
+                        AsyncImage(
+                            model = model,
+                            contentDescription = "Pratinjau video",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(54.dp)
@@ -524,16 +464,12 @@ private fun CircularVideoNoteBubbleContent(
     val colors = LNTheme.colors
     var isPlayingInline by remember { mutableStateOf(false) }
 
+    // Hanya lingkaran video: tanpa border, tanpa latar bubble.
     Box(
         modifier = Modifier
             .size(210.dp)
             .clip(CircleShape)
-            .background(Color(0xFF061B17))
-            .border(
-                width = 2.5.dp,
-                color = if (isOutgoing) Color.White.copy(alpha = 0.55f) else colors.primaryEnd,
-                shape = CircleShape
-            )
+            .background(Color.Black)
             .clickable(enabled = model != null) {
                 isPlayingInline = !isPlayingInline
             }
@@ -566,19 +502,33 @@ private fun CircularVideoNoteBubbleContent(
             }
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
+                    // TextureView agar clip bulat benar-benar memotong video (SurfaceView tidak bisa di-clip)
+                    val playerView = LayoutInflater.from(ctx)
+                        .inflate(R.layout.view_texture_player, null, false) as PlayerView
+                    playerView.player = exoPlayer
+                    playerView.layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    playerView.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            outline.setOval(0, 0, view.width, view.height)
+                        }
                     }
+                    playerView.clipToOutline = true
+                    playerView
                 },
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            if (model != null) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = "Pratinjau catatan video",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Box(
                 modifier = Modifier
                     .size(56.dp)
@@ -619,7 +569,7 @@ private fun CircularVideoNoteBubbleContent(
             )
         }
 
-        // Expand to fullscreen viewer button
+        // Expand: buka viewer (lingkaran di tengah layar)
         IconButton(
             onClick = onExpand,
             modifier = Modifier
@@ -635,7 +585,7 @@ private fun CircularVideoNoteBubbleContent(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Fullscreen,
-                    contentDescription = "Layar penuh",
+                    contentDescription = "Perbesar",
                     tint = Color.White,
                     modifier = Modifier.size(16.dp)
                 )

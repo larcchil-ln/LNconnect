@@ -18,7 +18,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -44,6 +47,8 @@ enum class CallNetworkQuality(val label: String) {
     POOR("Koneksi Lemah")
 }
 
+data class CallReactionEvent(val id: Long, val key: String, val fromPeer: Boolean)
+
 data class ActiveCallState(
     val callId: String,
     val peerId: String,
@@ -64,7 +69,9 @@ data class ActiveCallState(
     val hasBluetooth: Boolean = false,
     val networkQuality: CallNetworkQuality = CallNetworkQuality.GOOD,
     val isMinimizedInApp: Boolean = false,
-    val endMessage: String? = null
+    val endMessage: String? = null,
+    val localFilter: String = "",
+    val remoteFilter: String = ""
 )
 
 @Singleton
@@ -86,6 +93,10 @@ class CallManager @Inject constructor(
     val localVideoTrack: StateFlow<VideoTrack?> = webRtcClient.localVideoTrack
     val remoteVideoTrack: StateFlow<VideoTrack?> = webRtcClient.remoteVideoTrack
 
+    private val _reactions = MutableSharedFlow<CallReactionEvent>(extraBufferCapacity = 32)
+    val reactions: SharedFlow<CallReactionEvent> = _reactions.asSharedFlow()
+    private var reactionSeq = 0L
+
     private var timerJob: Job? = null
     private var endDismissJob: Job? = null
     private var outgoingIceServers: List<IceServerDto> = emptyList()
@@ -95,6 +106,36 @@ class CallManager @Inject constructor(
     init {
         observeRealtimeCallEvents()
         observeAudioState()
+        observeFx()
+    }
+
+    private fun observeFx() {
+        scope.launch {
+            webRtcClient.fxMessages.collect { msg ->
+                val value = msg.substringAfter(':', "")
+                when (msg.substringBefore(':')) {
+                    "r" -> _reactions.tryEmit(CallReactionEvent(++reactionSeq, value, true))
+                    "f" -> _activeCall.update { it?.copy(remoteFilter = value) }
+                }
+            }
+        }
+        scope.launch {
+            webRtcClient.fxReady.collect { ready ->
+                val filter = _activeCall.value?.localFilter.orEmpty()
+                if (ready && filter.isNotEmpty()) webRtcClient.sendFx("f:$filter")
+            }
+        }
+    }
+
+    fun sendReaction(key: String) {
+        if (_activeCall.value?.phase != CallPhase.CONNECTED) return
+        webRtcClient.sendFx("r:$key")
+        _reactions.tryEmit(CallReactionEvent(++reactionSeq, key, false))
+    }
+
+    fun setFaceFilter(key: String) {
+        _activeCall.update { it?.copy(localFilter = key) }
+        webRtcClient.sendFx("f:$key")
     }
 
     fun getEglContext(): EglBase.Context? = webRtcClient.getEglContext()
@@ -380,7 +421,14 @@ class CallManager @Inject constructor(
             }
             "video_state" -> {
                 val enabled = sig.videoEnabled ?: return
-                _activeCall.update { it?.copy(remoteVideoEnabled = enabled) }
+                val upgraded = enabled && current.kind != "video"
+                _activeCall.update {
+                    it?.copy(
+                        remoteVideoEnabled = enabled,
+                        kind = if (enabled) "video" else it.kind
+                    )
+                }
+                if (upgraded) preferSpeaker()
             }
         }
     }
@@ -426,6 +474,17 @@ class CallManager @Inject constructor(
                         } else state
                     }
                     startDurationTicker()
+                    // Samakan status kamera dengan lawan bicara (mis. izin kamera ditolak).
+                    val state = _activeCall.value
+                    if (state != null && state.kind == "video") {
+                        callRepository.sendSignal(
+                            callId,
+                            CallSignalRequest(
+                                signalType = "video_state",
+                                videoEnabled = state.isCameraEnabled
+                            )
+                        )
+                    }
                 }
             },
             onIceFailed = {
@@ -480,15 +539,28 @@ class CallManager @Inject constructor(
 
     fun toggleCamera() {
         val current = _activeCall.value ?: return
-        if (current.kind != "video") return
-        val nextEnabled = !current.isCameraEnabled
+        if (current.phase == CallPhase.ENDED) return
+        val upgrading = current.kind != "video"
+        // Beralih ke video hanya setelah tersambung agar sinyalnya sampai.
+        if (upgrading && current.phase != CallPhase.CONNECTED) return
+        val nextEnabled = upgrading || !current.isCameraEnabled
         webRtcClient.setCameraEnabled(nextEnabled)
-        _activeCall.update { it?.copy(isCameraEnabled = nextEnabled) }
+        _activeCall.update {
+            it?.copy(isCameraEnabled = nextEnabled, kind = "video")
+        }
+        if (upgrading) preferSpeaker()
+        if (nextEnabled) startOngoingFgs(current.peerName, true)
         scope.launch {
             callRepository.sendSignal(
                 current.callId,
                 CallSignalRequest(signalType = "video_state", videoEnabled = nextEnabled)
             )
+        }
+    }
+
+    private fun preferSpeaker() {
+        if (_activeCall.value?.audioRoute == CallAudioRoute.EARPIECE) {
+            audioController.setAudioRoute(CallAudioRoute.SPEAKER)
         }
     }
 

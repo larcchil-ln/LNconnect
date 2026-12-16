@@ -3,11 +3,13 @@ package com.lnconnect.app.di
 import android.content.Context
 import androidx.room.Room
 import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
 import com.lnconnect.app.BuildConfig
 import com.lnconnect.app.data.api.AuthApi
 import com.lnconnect.app.data.api.AuthHeaderInterceptor
 import com.lnconnect.app.data.api.ChatApi
 import com.lnconnect.app.data.api.DynamicBaseUrlInterceptor
+import com.lnconnect.app.data.api.TokenRefreshAuthenticator
 import com.lnconnect.app.data.db.ChatDao
 import com.lnconnect.app.data.db.LNConnectDatabase
 import com.lnconnect.app.data.db.UserDao
@@ -63,7 +65,8 @@ object AppModule {
     @Singleton
     fun provideOkHttpClient(
         dynamicBaseUrlInterceptor: DynamicBaseUrlInterceptor,
-        authHeaderInterceptor: AuthHeaderInterceptor
+        authHeaderInterceptor: AuthHeaderInterceptor,
+        tokenRefreshAuthenticator: TokenRefreshAuthenticator
     ): OkHttpClient {
         val logging = HttpLoggingInterceptor().apply {
             // Never log headers/bodies to keep tokens and passwords out of logs
@@ -74,6 +77,7 @@ object AppModule {
             .dns(LnDns)
             .addInterceptor(dynamicBaseUrlInterceptor)
             .addInterceptor(authHeaderInterceptor)
+            .authenticator(tokenRefreshAuthenticator)
             .addInterceptor(logging)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -89,6 +93,7 @@ object AppModule {
     ): ImageLoader {
         return ImageLoader.Builder(context)
             .okHttpClient(okHttpClient)
+            .components { add(VideoFrameDecoder.Factory()) }
             .crossfade(true)
             .build()
     }

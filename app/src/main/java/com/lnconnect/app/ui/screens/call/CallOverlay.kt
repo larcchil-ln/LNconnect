@@ -20,6 +20,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.alpha
+import com.lnconnect.app.call.CallReactionEvent
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,20 +45,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BluetoothAudio
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.CallEnd
-import androidx.compose.material.icons.rounded.Cameraswitch
-import androidx.compose.material.icons.rounded.CloseFullscreen
-import androidx.compose.material.icons.rounded.Hearing
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.VideocamOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -187,6 +179,14 @@ fun CallOverlay(
         }
     }
 
+    var pendingCameraToggle by remember { mutableStateOf(false) }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && pendingCameraToggle) callManager.toggleCamera()
+        pendingCameraToggle = false
+    }
+
     val call = activeCall ?: return
 
     if (inPipMode) {
@@ -239,6 +239,12 @@ fun CallOverlay(
         } else {
             ActiveCallScreen(
                 call = call,
+                reactions = callManager.reactions,
+                onSendReaction = { key ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    callManager.sendReaction(key)
+                },
+                onSelectFilter = callManager::setFaceFilter,
                 localVideoTrack = localVideoTrack,
                 remoteVideoTrack = remoteVideoTrack,
                 eglContext = eglContext,
@@ -248,7 +254,14 @@ fun CallOverlay(
                 },
                 onToggleCamera = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    callManager.toggleCamera()
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        callManager.toggleCamera()
+                    } else {
+                        pendingCameraToggle = true
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
                 },
                 onSwitchCamera = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -375,7 +388,7 @@ private fun InAppFloatingCallBubble(
                             color = Color.White
                         )
                         Icon(
-                            imageVector = Icons.Rounded.OpenInFull,
+                            imageVector = LnIcons.Expand,
                             contentDescription = "Perbesar panggilan",
                             tint = Color.White,
                             modifier = Modifier.size(16.dp)
@@ -416,7 +429,7 @@ private fun InAppFloatingCallBubble(
                             .background(colors.danger)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CallEnd,
+                            imageVector = LnIcons.HangUp,
                             contentDescription = "Akhiri panggilan",
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)
@@ -481,7 +494,7 @@ private fun IncomingCallScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = if (call.kind == "video") Icons.Rounded.Videocam else Icons.Rounded.Call,
+                            imageVector = if (call.kind == "video") LnIcons.Video else LnIcons.Call,
                             contentDescription = null,
                             tint = colors.iconPrimary,
                             modifier = Modifier.size(16.dp)
@@ -547,7 +560,7 @@ private fun IncomingCallScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CallEnd,
+                            imageVector = LnIcons.HangUp,
                             contentDescription = "Tolak panggilan",
                             tint = Color.White,
                             modifier = Modifier.size(32.dp)
@@ -568,7 +581,7 @@ private fun IncomingCallScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (call.kind == "video") Icons.Rounded.Videocam else Icons.Rounded.Call,
+                            imageVector = if (call.kind == "video") LnIcons.Video else LnIcons.Call,
                             contentDescription = "Jawab panggilan",
                             tint = Color.White,
                             modifier = Modifier.size(32.dp)
@@ -582,9 +595,14 @@ private fun IncomingCallScreen(
     }
 }
 
+private enum class CallPanel { NONE, EMOTE, FILTER }
+
 @Composable
 private fun ActiveCallScreen(
     call: ActiveCallState,
+    reactions: Flow<CallReactionEvent>,
+    onSendReaction: (String) -> Unit,
+    onSelectFilter: (String) -> Unit,
     localVideoTrack: org.webrtc.VideoTrack?,
     remoteVideoTrack: org.webrtc.VideoTrack?,
     eglContext: org.webrtc.EglBase.Context?,
@@ -598,20 +616,50 @@ private fun ActiveCallScreen(
 ) {
     val colors = LNTheme.colors
     val isVideoCall = call.kind == "video"
-    val showRemoteVideo = isVideoCall && call.remoteVideoEnabled && remoteVideoTrack != null
+    val connected = call.phase == CallPhase.CONNECTED
+    val hasLocal = isVideoCall && call.isCameraEnabled && localVideoTrack != null
+    val hasRemote = connected && isVideoCall && call.remoteVideoEnabled && remoteVideoTrack != null
 
+    var swapped by remember(call.callId) { mutableStateOf(false) }
+    var panel by remember(call.callId) { mutableStateOf(CallPanel.NONE) }
     var pipOffsetX by remember { mutableFloatStateOf(0f) }
     var pipOffsetY by remember { mutableFloatStateOf(0f) }
+
+    // Sebelum tersambung layar utama = kita; setelah tersambung = dia. Ketuk kotak kecil untuk menukar.
+    val mainIsLocal = hasLocal && (!hasRemote || swapped)
+    val mainTrack = when {
+        mainIsLocal -> localVideoTrack
+        hasRemote -> remoteVideoTrack
+        else -> null
+    }
+    val showPip = hasLocal && hasRemote
+    val pipTrack = if (mainIsLocal) remoteVideoTrack else localVideoTrack
+    val localMirror = call.isFrontCamera
+
+    val statusLabel = when (call.phase) {
+        CallPhase.RINGING_OUTGOING -> "Memanggil..."
+        CallPhase.RINGING_INCOMING -> "Panggilan masuk..."
+        CallPhase.CONNECTING -> "Menghubungkan..."
+        CallPhase.CONNECTED -> formatCallTimer(call.elapsedSec)
+        CallPhase.ENDED -> call.endMessage ?: "Panggilan berakhir"
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
     ) {
-        if (showRemoteVideo) {
+        if (mainTrack != null) {
             WebRtcVideoRenderer(
-                videoTrack = remoteVideoTrack,
+                videoTrack = mainTrack,
                 eglBaseContext = eglContext,
+                mirror = mainIsLocal && localMirror,
+                modifier = Modifier.fillMaxSize()
+            )
+            FaceFilterOverlay(
+                track = mainTrack,
+                filter = if (mainIsLocal) call.localFilter else call.remoteFilter,
+                mirror = mainIsLocal && localMirror,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -647,59 +695,32 @@ private fun ActiveCallScreen(
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
-                        val statusLabel = when (call.phase) {
-                            CallPhase.RINGING_OUTGOING -> "Memanggil..."
-                            CallPhase.RINGING_INCOMING -> "Panggilan masuk..."
-                            CallPhase.CONNECTING -> "Menghubungkan..."
-                            CallPhase.CONNECTED -> formatCallTimer(call.elapsedSec)
-                            CallPhase.ENDED -> call.endMessage ?: "Panggilan berakhir"
-                        }
                         Text(
                             text = statusLabel,
                             style = MaterialTheme.typography.titleMedium,
-                            color = if (call.phase == CallPhase.CONNECTED) colors.online else colors.primaryEnd
+                            color = if (connected) colors.online else colors.primaryEnd
                         )
                         if (call.remoteMuted) {
-                            Surface(
-                                shape = LNTheme.shapes.pill,
-                                color = colors.elevated.copy(alpha = 0.85f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MicOff,
-                                        contentDescription = null,
-                                        tint = colors.warning,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "${call.peerName} membisukan mikrofon",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                            }
+                            Text(
+                                text = "${call.peerName} membisukan mikrofon",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textSecondary
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Local Camera Self-View PiP for Video Call
-        if (isVideoCall && call.isCameraEnabled && localVideoTrack != null) {
-            Surface(
-                shape = LNTheme.shapes.card,
-                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.45f)),
-                shadowElevation = 14.dp,
+        if (showPip) {
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(top = 74.dp, end = 16.dp)
                     .offset { IntOffset(pipOffsetX.roundToInt(), pipOffsetY.roundToInt()) }
                     .size(width = 112.dp, height = 162.dp)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.45f))
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
@@ -707,174 +728,222 @@ private fun ActiveCallScreen(
                             pipOffsetY += dragAmount.y
                         }
                     }
+                    .clickable(onClickLabel = "Tukar tampilan") { swapped = !swapped }
+                    .testTag("call_video_pip")
             ) {
                 WebRtcVideoRenderer(
-                    videoTrack = localVideoTrack,
+                    videoTrack = pipTrack,
                     eglBaseContext = eglContext,
-                    mirror = call.isFrontCamera,
+                    mirror = !mainIsLocal && localMirror,
                     isOverlay = true,
+                    modifier = Modifier.fillMaxSize()
+                )
+                FaceFilterOverlay(
+                    track = pipTrack,
+                    filter = if (mainIsLocal) call.remoteFilter else call.localFilter,
+                    mirror = !mainIsLocal && localMirror,
                     modifier = Modifier.fillMaxSize()
                 )
             }
         }
 
-        // Top Bar
+        FloatingReactions(events = reactions, modifier = Modifier.fillMaxSize())
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    onClick = onMinimizeInApp,
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.35f)
-                ) {
-                    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloseFullscreen,
-                            contentDescription = "Perkecil panggilan",
-                            tint = Color.White
-                        )
-                    }
+            RoundIconButton(LnIcons.Minimize, "Perkecil panggilan", onClick = onMinimizeInApp)
+            if (isVideoCall) {
+                RoundIconButton(LnIcons.Pip, "Picture in Picture", onClick = onEnterSystemPip)
+            }
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (mainTrack != null) {
+                    Text(
+                        text = call.peerName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (call.remoteMuted) "$statusLabel, mikrofonnya mati" else statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1
+                    )
                 }
-                if (isVideoCall) {
-                    Surface(
-                        onClick = onEnterSystemPip,
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.35f)
+            }
+            val qualityColor = when (call.networkQuality) {
+                CallNetworkQuality.GOOD -> colors.online
+                CallNetworkQuality.FAIR -> colors.warning
+                CallNetworkQuality.POOR -> colors.danger
+            }
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(qualityColor)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isVideoCall && !call.isCameraEnabled && call.remoteVideoEnabled) {
+                Text(
+                    text = "${call.peerName} menyalakan video. Ketuk Kamera untuk ikut.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textPrimary,
+                    modifier = Modifier
+                        .background(colors.elevated, LNTheme.shapes.pill)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+
+            if (isVideoCall && connected) {
+                when (panel) {
+                    CallPanel.EMOTE -> Row(
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.55f), LNTheme.shapes.pill)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = "Picture in Picture",
-                                tint = Color.White
+                        CallEmotes.forEach { (key, icon) ->
+                            Image(
+                                imageVector = icon,
+                                contentDescription = key,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onSendReaction(key) }
+                                    .padding(3.dp)
                             )
+                        }
+                    }
+                    CallPanel.FILTER -> Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FaceFilterOptions.forEach { (key, label) ->
+                            val selected = call.localFilter == key
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) Color.White else colors.textPrimary,
+                                modifier = Modifier
+                                    .clip(LNTheme.shapes.pill)
+                                    .background(if (selected) colors.primaryStart else colors.elevated)
+                                    .clickable { onSelectFilter(key) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                    CallPanel.NONE -> Unit
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    RoundIconButton(LnIcons.Emote, "Emote", panel == CallPanel.EMOTE) {
+                        panel = if (panel == CallPanel.EMOTE) CallPanel.NONE else CallPanel.EMOTE
+                    }
+                    if (hasLocal) {
+                        RoundIconButton(LnIcons.Filter, "Filter wajah", panel == CallPanel.FILTER) {
+                            panel = if (panel == CallPanel.FILTER) CallPanel.NONE else CallPanel.FILTER
                         }
                     }
                 }
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (showRemoteVideo) {
-                    Text(
-                        text = call.peerName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
-                    )
-                    Text(
-                        text = if (call.phase == CallPhase.CONNECTED) formatCallTimer(call.elapsedSec) else "Menghubungkan...",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
-                }
-            }
-
             Surface(
                 shape = LNTheme.shapes.pill,
-                color = Color.Black.copy(alpha = 0.38f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                color = colors.surface.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, colors.glassBorderBrush),
+                shadowElevation = 20.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Top
                 ) {
-                    val qualityColor = when (call.networkQuality) {
-                        CallNetworkQuality.GOOD -> colors.online
-                        CallNetworkQuality.FAIR -> colors.warning
-                        CallNetworkQuality.POOR -> colors.danger
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(qualityColor)
-                    )
-                    Text(
-                        text = call.networkQuality.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
-                }
-            }
-        }
-
-        // Bottom Controls Dock
-        Surface(
-            shape = LNTheme.shapes.pill,
-            color = colors.surface.copy(alpha = 0.88f),
-            border = BorderStroke(1.dp, colors.glassBorderBrush),
-            shadowElevation = 20.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 22.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CallControlCircleButton(
-                    icon = if (call.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                    label = if (call.isMuted) "Buka Mic" else "Bisukan",
-                    active = call.isMuted,
-                    onClick = onToggleMute,
-                    tag = "call_btn_mute"
-                )
-
-                val audioIcon = when (call.audioRoute) {
-                    CallAudioRoute.SPEAKER -> Icons.Rounded.VolumeUp
-                    CallAudioRoute.BLUETOOTH -> Icons.Rounded.BluetoothAudio
-                    CallAudioRoute.EARPIECE -> Icons.Rounded.Hearing
-                }
-                CallControlCircleButton(
-                    icon = audioIcon,
-                    label = call.audioRoute.label,
-                    active = call.audioRoute != CallAudioRoute.EARPIECE,
-                    onClick = onCycleAudioRoute,
-                    tag = "call_btn_audio"
-                )
-
-                if (isVideoCall) {
+                    // Suara: Video, Bisukan, Ponsel, Matikan. Video: + Putar.
                     CallControlCircleButton(
-                        icon = if (call.isCameraEnabled) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                        label = "Kamera",
-                        active = !call.isCameraEnabled,
+                        icon = if (isVideoCall && !call.isCameraEnabled) LnIcons.VideoOff else LnIcons.Video,
+                        label = if (isVideoCall) "Kamera" else "Video",
+                        active = isVideoCall && !call.isCameraEnabled,
+                        enabled = isVideoCall || connected,
                         onClick = onToggleCamera,
                         tag = "call_btn_camera"
                     )
                     CallControlCircleButton(
-                        icon = Icons.Rounded.Cameraswitch,
-                        label = "Putar",
-                        active = false,
-                        onClick = onSwitchCamera,
-                        tag = "call_btn_switch_camera"
+                        icon = if (call.isMuted) LnIcons.MicOff else LnIcons.Mic,
+                        label = if (call.isMuted) "Buka Mic" else "Bisukan",
+                        active = call.isMuted,
+                        onClick = onToggleMute,
+                        tag = "call_btn_mute"
                     )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(colors.danger)
-                        .clickable(onClick = onEndCall)
-                        .testTag("call_btn_end"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CallEnd,
-                        contentDescription = "Akhiri panggilan",
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp)
+                    CallControlCircleButton(
+                        icon = when (call.audioRoute) {
+                            CallAudioRoute.SPEAKER -> LnIcons.Speaker
+                            CallAudioRoute.BLUETOOTH -> LnIcons.Bluetooth
+                            CallAudioRoute.EARPIECE -> LnIcons.Phone
+                        },
+                        label = call.audioRoute.label,
+                        active = call.audioRoute != CallAudioRoute.EARPIECE,
+                        onClick = onCycleAudioRoute,
+                        tag = "call_btn_audio"
+                    )
+                    if (hasLocal) {
+                        CallControlCircleButton(
+                            icon = LnIcons.Flip,
+                            label = "Putar",
+                            active = false,
+                            onClick = onSwitchCamera,
+                            tag = "call_btn_switch_camera"
+                        )
+                    }
+                    CallControlCircleButton(
+                        icon = LnIcons.HangUp,
+                        label = "Matikan",
+                        active = false,
+                        background = colors.danger,
+                        onClick = onEndCall,
+                        tag = "call_btn_end"
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RoundIconButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(if (active) LNTheme.colors.primaryStart else Color.Black.copy(alpha = 0.4f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(imageVector = icon, contentDescription = label, tint = Color.White)
     }
 }
 
@@ -884,24 +953,29 @@ private fun CallControlCircleButton(
     label: String,
     active: Boolean,
     onClick: () -> Unit,
-    tag: String
+    tag: String,
+    enabled: Boolean = true,
+    background: Color? = null
 ) {
     val colors = LNTheme.colors
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.alpha(if (enabled) 1f else 0.4f)
+    ) {
         Box(
             modifier = Modifier
-                .size(50.dp)
+                .size(52.dp)
                 .clip(CircleShape)
-                .background(if (active) colors.primaryStart else colors.elevated)
-                .clickable(onClick = onClick)
+                .background(background ?: if (active) colors.primaryStart else colors.elevated)
+                .clickable(enabled = enabled, onClick = onClick)
                 .testTag(tag),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) Color.White else colors.textPrimary,
-                modifier = Modifier.size(22.dp)
+                tint = if (active || background != null) Color.White else colors.textPrimary,
+                modifier = Modifier.size(24.dp)
             )
         }
         Spacer(Modifier.height(4.dp))

@@ -2,12 +2,16 @@ package com.lnconnect.app.ui.screens.media
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
@@ -88,6 +92,8 @@ private enum class CameraCaptureMode(val label: String) {
 }
 
 private const val MAX_VIDEO_NOTE_MS = 60_000L
+// Sedikit di bawah batas unggah 45 MB agar rekaman berhenti & tetap tersimpan.
+private const val MAX_RECORD_BYTES = 44L * 1024L * 1024L
 
 @Composable
 fun CameraCaptureScreen(
@@ -145,6 +151,8 @@ fun CameraCaptureScreen(
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
+            // TextureView: bisa dipotong bulat dan bisa dibalik (anti-mirror).
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
 
@@ -183,14 +191,30 @@ fun CameraCaptureScreen(
                 } else {
                     CameraSelector.DEFAULT_BACK_CAMERA
                 }
-                val preview = Preview.Builder().build().also {
+                // PreviewView otomatis me-mirror kamera depan; balik lagi supaya
+                // tampilan sama persis dengan hasil foto/video yang dikirim.
+                previewView.scaleX = if (useFrontCamera) -1f else 1f
+                val previewBuilder = Preview.Builder()
+                if (isVideoMode) {
+                    previewBuilder.setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                            .build()
+                    )
+                }
+                val preview = previewBuilder.build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
                 provider.unbindAll()
                 if (isVideoMode) {
-                    val quality = if (isVideoNoteMode) Quality.SD else Quality.HD
                     val recorder = Recorder.Builder()
-                        .setQualitySelector(QualitySelector.from(quality))
+                        .setQualitySelector(
+                            QualitySelector.from(
+                                Quality.HD,
+                                FallbackStrategy.higherQualityOrLowerThan(Quality.HD)
+                            )
+                        )
+                        .setTargetVideoEncodingBitRate(if (isVideoNoteMode) 3_000_000 else 5_000_000)
                         .build()
                     val vc = VideoCapture.withOutput(recorder)
                     videoCapture = vc
@@ -198,7 +222,7 @@ fun CameraCaptureScreen(
                     provider.bindToLifecycle(lifecycleOwner, selector, preview, vc)
                 } else {
                     val ic = ImageCapture.Builder()
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                         .setFlashMode(flashMode)
                         .build()
                     imageCapture = ic
@@ -289,7 +313,10 @@ fun CameraCaptureScreen(
                             .background(Color.Black)
                     ) {
                         AndroidView(
-                            factory = { previewView },
+                            factory = {
+                                (previewView.parent as? ViewGroup)?.removeView(previewView)
+                                previewView
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -325,7 +352,10 @@ fun CameraCaptureScreen(
             }
         } else {
             AndroidView(
-                factory = { previewView },
+                factory = {
+                    (previewView.parent as? ViewGroup)?.removeView(previewView)
+                    previewView
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -501,7 +531,9 @@ fun CameraCaptureScreen(
                                 val vc = videoCapture ?: return@clickable
                                 val prefix = if (isVideoNoteMode) "vnote" else "vid"
                                 val outFile = File(outDir, "${prefix}_${UUID.randomUUID()}.mp4")
-                                val opts = FileOutputOptions.Builder(outFile).build()
+                                val opts = FileOutputOptions.Builder(outFile)
+                                    .setFileSizeLimit(MAX_RECORD_BYTES)
+                                    .build()
                                 var pending = vc.output.prepareRecording(context, opts)
                                 if (hasAudioPerm) {
                                     pending = pending.withAudioEnabled()
@@ -511,7 +543,9 @@ fun CameraCaptureScreen(
                                         is VideoRecordEvent.Start -> isRecording = true
                                         is VideoRecordEvent.Finalize -> {
                                             isRecording = false
-                                            if (!event.hasError()) {
+                                            if (!event.hasError() ||
+                                                event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
+                                            ) {
                                                 onCaptured(outFile.absolutePath, true, isVideoNoteMode)
                                             } else {
                                                 outFile.delete()

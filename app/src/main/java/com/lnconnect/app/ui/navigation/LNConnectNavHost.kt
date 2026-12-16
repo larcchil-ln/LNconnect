@@ -46,7 +46,7 @@ sealed interface LNRoute {
     data object Home : LNRoute
 
     @Serializable
-    data class ChatRoom(val chatId: String) : LNRoute
+    data class ChatRoom(val chatId: String, val openInfo: Boolean = false) : LNRoute
 
     @Serializable
     data class CameraCapture(val startVideoNote: Boolean = false) : LNRoute
@@ -59,7 +59,8 @@ sealed interface LNRoute {
         val senderName: String,
         val caption: String = "",
         val isViewOnce: Boolean = false,
-        val isIncoming: Boolean = false
+        val isIncoming: Boolean = false,
+        val isVideoNote: Boolean = false
     ) : LNRoute
 
     @Serializable
@@ -189,6 +190,11 @@ fun LNConnectNavHost(
                             launchSingleTop = true
                         }
                     },
+                    onOpenChatInfo = { chatId ->
+                        navController.navigate(LNRoute.ChatRoom(chatId, openInfo = true)) {
+                            launchSingleTop = true
+                        }
+                    },
                     onOpenStatusViewer = { userId ->
                         navController.navigate(LNRoute.StatusViewer(userId)) {
                             launchSingleTop = true
@@ -260,7 +266,13 @@ fun LNConnectNavHost(
                             launchSingleTop = true
                         }
                     },
-                    onBack = safePopBack
+                    onBack = safePopBack,
+                    initialShowInfo = backStackEntry.toRoute<LNRoute.ChatRoom>().openInfo,
+                    onOpenChat = { chatId ->
+                        navController.navigate(LNRoute.ChatRoom(chatId)) {
+                            popUpTo(LNRoute.Home)
+                        }
+                    }
                 )
             }
 
@@ -315,6 +327,7 @@ fun LNConnectNavHost(
                     caption = args.caption,
                     isViewOnce = args.isViewOnce,
                     isIncoming = args.isIncoming,
+                    isVideoNote = args.isVideoNote,
                     onBack = safePopBack
                 )
             }

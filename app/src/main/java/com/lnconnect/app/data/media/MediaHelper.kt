@@ -50,8 +50,8 @@ class MediaHelper @Inject constructor(
 
     suspend fun prepareCompressedImage(
         uri: Uri,
-        maxEdgePx: Int = 1600,
-        quality: Int = 82
+        maxEdgePx: Int = 2048,
+        quality: Int = 90
     ): PreparedMedia = withContext(Dispatchers.IO) {
         val rawTemp = File(outDir, "raw_${UUID.randomUUID()}")
         context.contentResolver.openInputStream(uri)?.use { input ->
@@ -137,6 +137,12 @@ class MediaHelper @Inject constructor(
                 ?.toIntOrNull() ?: 0
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
+            // Video potret disimpan lanskap + metadata rotasi: tukar agar rasio benar.
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+            if (rotation == 90 || rotation == 270) {
+                width = height.also { height = width }
+            }
         }
         runCatching { retriever.release() }
 

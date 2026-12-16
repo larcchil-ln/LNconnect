@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -75,6 +76,8 @@ fun SwipeToReplyBubble(
     message: MessageEntity,
     isGroupChat: Boolean,
     meta: MediaMeta?,
+    replyTarget: MessageEntity? = null,
+    replyTargetMeta: MediaMeta? = null,
     reactions: List<ReactionSummaryDto>,
     playbackState: VoicePlaybackState,
     isOutgoing: Boolean,
@@ -109,6 +112,13 @@ fun SwipeToReplyBubble(
 
     val isSticker = message.type == "image" && meta?.isSticker == true && message.deletedAt == null
     val isFailed = message.status == MessageDeliveryStatus.FAILED.name
+
+    // Foto, video, dan catatan video tampil bersih (tanpa bubble/frame hijau-putih).
+    val isVideoNoteMessage = message.type == "video" && meta?.isVideoNote == true
+    val isCleanMedia = !isSticker &&
+        message.deletedAt == null &&
+        !message.viewOnce &&
+        (message.type == "image" || message.type == "video")
 
     Box(
         modifier = Modifier
@@ -190,6 +200,40 @@ fun SwipeToReplyBubble(
                         }
                     }
 
+                    if (message.replyToId != null && message.deletedAt == null) {
+                        Surface(
+                            color = colors.surface.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .widthIn(max = 260.dp)
+                                .padding(bottom = 4.dp)
+                                .clickable { onClickReplyQuote(message.replyToId) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f, fill = false)) {
+                                    Text(
+                                        text = message.replyToSender ?: replyTarget?.senderName ?: "Pesan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.primaryEnd,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = replyPreviewText(replyTarget, replyTargetMeta, message.replyToBody),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                ReplyThumbnail(replyTarget, replyTargetMeta)
+                            }
+                        }
+                    }
+
                     if (stickerModel != null) {
                         AsyncImage(
                             model = stickerModel,
@@ -235,6 +279,111 @@ fun SwipeToReplyBubble(
                                     onOutgoingBubble = true
                                 )
                             }
+                        }
+                    }
+                }
+            } else if (isCleanMedia) {
+                Column(
+                    horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .combinedClickable(
+                            onClick = { if (isFailed) onRetryFailed() },
+                            onLongClick = onLongPress
+                        )
+                        .testTag("message_bubble_${message.id}")
+                ) {
+                    if (isGroupChat && !isOutgoing && !isGroupedTop) {
+                        MediaInfoPill(text = message.senderName, bold = true)
+                    }
+                    if (message.forwarded) {
+                        MediaInfoPill(text = "Diteruskan", italic = true)
+                    }
+                    if (message.replyToId != null && message.deletedAt == null) {
+                        Surface(
+                            color = colors.surface.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .widthIn(max = 260.dp)
+                                .padding(bottom = 4.dp)
+                                .clickable { onClickReplyQuote(message.replyToId) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f, fill = false)) {
+                                    Text(
+                                        text = message.replyToSender ?: replyTarget?.senderName ?: "Pesan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.primaryEnd,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = replyPreviewText(replyTarget, replyTargetMeta, message.replyToBody),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                ReplyThumbnail(replyTarget, replyTargetMeta)
+                            }
+                        }
+                    }
+
+                    // Media murni (tanpa container bubble)
+                    Box(modifier = if (isVideoNoteMessage) Modifier else Modifier.width(260.dp)) {
+                        MessageMediaContent(
+                            message = message,
+                            meta = meta,
+                            isOutgoing = isOutgoing,
+                            playbackState = playbackState,
+                            onOpenImage = onOpenMedia,
+                            onOpenVideo = onOpenMedia,
+                            onToggleVoice = onToggleVoice,
+                            onSeekVoice = onSeekVoice,
+                            onCycleSpeed = onCycleSpeed,
+                            onOpenDocument = onOpenDocument,
+                            onDownloadDocument = onDownloadDocument
+                        )
+                        if (!isVideoNoteMessage) {
+                            MediaTimePill(
+                                message = message,
+                                isOutgoing = isOutgoing,
+                                isFailed = isFailed,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                            )
+                        }
+                    }
+
+                    if (isVideoNoteMessage) {
+                        MediaTimePill(
+                            message = message,
+                            isOutgoing = isOutgoing,
+                            isFailed = isFailed,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+
+                    if (message.body.isNotBlank()) {
+                        ChatBubbleContainer(
+                            isOutgoing = isOutgoing,
+                            showTail = false,
+                            isGroupedTop = true,
+                            isGroupedBottom = false,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .widthIn(max = 280.dp)
+                        ) {
+                            Text(
+                                text = message.body,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (isOutgoing) Color.White else colors.textPrimary
+                            )
                         }
                     }
                 }
@@ -284,7 +433,7 @@ fun SwipeToReplyBubble(
                             }
                         }
 
-                        if (message.replyToId != null && !message.replyToBody.isNullOrBlank()) {
+                        if (message.replyToId != null && message.deletedAt == null) {
                             Surface(
                                 color = if (isOutgoing) Color.Black.copy(alpha = 0.2f) else colors.surface.copy(alpha = 0.7f),
                                 shape = RoundedCornerShape(10.dp),
@@ -293,20 +442,27 @@ fun SwipeToReplyBubble(
                                     .padding(bottom = 6.dp)
                                     .clickable { onClickReplyQuote(message.replyToId) }
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                    Text(
-                                        text = message.replyToSender ?: "Pesan",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isOutgoing) Color.White else colors.primaryEnd,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = message.replyToBody,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else colors.textSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                                        Text(
+                                            text = message.replyToSender ?: replyTarget?.senderName ?: "Pesan",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isOutgoing) Color.White else colors.primaryEnd,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = replyPreviewText(replyTarget, replyTargetMeta, message.replyToBody),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else colors.textSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    ReplyThumbnail(replyTarget, replyTargetMeta)
                                 }
                             }
                         }
@@ -435,6 +591,79 @@ fun SwipeToReplyBubble(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun MediaInfoPill(
+    text: String,
+    bold: Boolean = false,
+    italic: Boolean = false
+) {
+    val colors = LNTheme.colors
+    Surface(
+        color = colors.surface.copy(alpha = 0.85f),
+        shape = LNTheme.shapes.pill,
+        modifier = Modifier.padding(bottom = 4.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+            fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+            color = colors.iconSecondary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/** Jam + centang status di atas media bersih (pill gelap transparan, bukan bubble). */
+@Composable
+private fun MediaTimePill(
+    message: MessageEntity,
+    isOutgoing: Boolean,
+    isFailed: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = LNTheme.colors
+    Surface(
+        color = Color.Black.copy(alpha = 0.45f),
+        shape = LNTheme.shapes.pill,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (message.isStarred) {
+                Icon(
+                    imageVector = Icons.Rounded.Star,
+                    contentDescription = "Berbintang",
+                    tint = colors.accent,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            if (isFailed) {
+                Text(
+                    text = "Ketuk ulangi • ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFCA5A5)
+                )
+            }
+            Text(
+                text = TimeFormatters.formatBubbleTime(message.createdAt),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.92f)
+            )
+            if (isOutgoing) {
+                MessageStatusTick(
+                    statusName = message.status,
+                    onOutgoingBubble = true
+                )
             }
         }
     }

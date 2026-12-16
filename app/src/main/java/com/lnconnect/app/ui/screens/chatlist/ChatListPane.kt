@@ -1,5 +1,8 @@
 package com.lnconnect.app.ui.screens.chatlist
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.Lock
+import com.lnconnect.app.data.local.ChatLockStore
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -110,6 +113,7 @@ fun ChatListPane(
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenChat: (String) -> Unit,
     onShowSnackbar: (String) -> Unit,
+    onOpenChatInfo: (String) -> Unit = {},
     viewModel: ChatListViewModel = hiltViewModel()
 ) {
     val colors = LNTheme.colors
@@ -120,6 +124,10 @@ fun ChatListPane(
     val keyboardController = LocalSoftwareKeyboardController.current
     var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
+    var profileChat by remember { mutableStateOf<ChatEntity?>(null) }
+    val lockedChats by ChatLockStore.locked.collectAsStateWithLifecycle()
+    // Kembali ke daftar chat mengunci lagi semua obrolan terkunci.
+    LaunchedEffect(Unit) { ChatLockStore.relockAll() }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -489,6 +497,11 @@ fun ChatListPane(
                         Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = AppMotion.standardSpring())) {
                             SwipeableChatRow(
                                 chat = chat,
+                                isLocked = chat.id in lockedChats,
+                                onAvatarClick = {
+                                    if (uiState.selectedIds.isNotEmpty()) viewModel.toggleSelect(chat.id)
+                                    else profileChat = chat
+                                },
                                 isSelected = uiState.selectedIds.contains(chat.id),
                                 isMultiSelectActive = uiState.selectedIds.isNotEmpty(),
                                 showDivider = index < uiState.chats.lastIndex || uiState.messageHits.isNotEmpty(),
@@ -691,6 +704,16 @@ fun ChatListPane(
         }
     }
 
+    profileChat?.let { target ->
+        ProfilePreviewDialog(
+            chat = target,
+            onDismiss = { profileChat = null },
+            onCall = { isVideo -> viewModel.startCall(target, isVideo) },
+            onInfo = { onOpenChatInfo(target.id) },
+            onPermissionDenied = { onShowSnackbar("Izin mikrofon/kamera diperlukan untuk menelepon.") }
+        )
+    }
+
     if (uiState.showCreateGroupSheet) {
         com.lnconnect.app.ui.screens.chatroom.CreateGroupSheet(
             searchQuery = uiState.newChatQuery,
@@ -719,6 +742,8 @@ fun ChatListPane(
 @Composable
 private fun SwipeableChatRow(
     chat: ChatEntity,
+    isLocked: Boolean,
+    onAvatarClick: () -> Unit,
     isSelected: Boolean,
     isMultiSelectActive: Boolean,
     showDivider: Boolean,
@@ -848,10 +873,14 @@ private fun SwipeableChatRow(
                         avatarKey = chat.peerAvatarKey,
                         size = 52.dp,
                         isOnline = chat.peerOnline,
-                        modifier = Modifier.sharedElement(
-                            state = rememberSharedContentState(key = "avatar_${chat.id}"),
-                            animatedVisibilityScope = animatedVisibilityScope
-                        )
+                        modifier = Modifier
+                            .sharedElement(
+                                state = rememberSharedContentState(key = "avatar_${chat.id}"),
+                                animatedVisibilityScope = animatedVisibilityScope
+                            )
+                            .clip(CircleShape)
+                            .clickable(onClick = onAvatarClick)
+                            .testTag("chat_avatar_${chat.id}")
                     )
                 }
 
@@ -890,7 +919,21 @@ private fun SwipeableChatRow(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            if (chat.typingLabel != null) {
+                            if (isLocked) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Obrolan terkunci",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary,
+                                    maxLines = 1
+                                )
+                            } else if (chat.typingLabel != null) {
                                 TypingDotsIndicator(dotColor = colors.iconPrimary)
                                 Spacer(Modifier.width(6.dp))
                                 Text(

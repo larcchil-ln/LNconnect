@@ -61,8 +61,6 @@ fun SplashScreen(
     val fillAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
     val logoScale = remember { Animatable(1f) }
     val glowPulse = remember { Animatable(if (reducedMotion) 0.45f else 0.1f) }
-    val taglineAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    val taglineOffset = remember { Animatable(if (reducedMotion) 0f else 18f) }
     var visibleLetterCount by remember { mutableStateOf(if (reducedMotion) 9 else 0) }
     var animationCompleted by remember { mutableStateOf(false) }
 
@@ -75,8 +73,8 @@ fun SplashScreen(
             return@LaunchedEffect
         }
 
-        // 1. Self-drawing vector logo (600ms)
-        drawProgress.animateTo(1f, tween(600, easing = FastOutSlowInEasing))
+        // 1. Self-drawing vector logo (450ms)
+        drawProgress.animateTo(1f, tween(450, easing = FastOutSlowInEasing))
         // 2. Gradient fill + scale-pop spring + single glow pulse
         launch { fillAlpha.animateTo(1f, tween(240)) }
         launch {
@@ -91,17 +89,13 @@ fun SplashScreen(
             glowPulse.animateTo(0.40f, tween(450))
         }
 
-        // 3. Letter-by-letter stagger (40ms each)
+        // 3. Letter-by-letter stagger (30ms each)
         for (i in 1..appTitle.length) {
             visibleLetterCount = i
-            delay(40)
+            delay(30)
         }
 
-        // 4. Tagline fade-up
-        launch { taglineAlpha.animateTo(1f, tween(320)) }
-        launch { taglineOffset.animateTo(0f, tween(320, easing = FastOutSlowInEasing)) }
-
-        delay(750)
+        delay(300)
         animationCompleted = true
     }
 
@@ -173,17 +167,6 @@ fun SplashScreen(
                         )
                     }
                 }
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    text = stringResource(R.string.tagline),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.textSecondary,
-                    modifier = Modifier
-                        .alpha(taglineAlpha.value)
-                        .padding(top = taglineOffset.value.dp)
-                )
             }
         }
     }

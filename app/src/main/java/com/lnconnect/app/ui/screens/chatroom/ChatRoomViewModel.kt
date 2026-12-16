@@ -1010,24 +1010,6 @@ class ChatRoomViewModel @Inject constructor(
         }
     }
 
-    fun setWallpaperFromUri(uri: Uri) {
-        viewModelScope.launch {
-            when (val res = chatRepository.setChatWallpaperFromUri(chatId, uri)) {
-                is ApiResult.Success -> localFlagsFlow.update { it.copy(snackbarMessage = "Wallpaper chat diperbarui") }
-                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
-            }
-        }
-    }
-
-    fun setWallpaperPreset(presetKey: String?) {
-        viewModelScope.launch {
-            when (val res = chatRepository.setChatWallpaperPreset(chatId, presetKey)) {
-                is ApiResult.Success -> localFlagsFlow.update { it.copy(snackbarMessage = "Wallpaper chat diperbarui") }
-                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
-            }
-        }
-    }
-
     fun parseMediaMeta(raw: String?): MediaMeta? = chatRepository.parseMediaMeta(raw)
 
     fun parseReactions(raw: String?): List<ReactionSummaryDto> = chatRepository.parseReactions(raw)
@@ -1043,6 +1025,21 @@ class ChatRoomViewModel @Inject constructor(
             localFlagsFlow.update { it.copy(highlightedMessageId = messageId) }
             delay(1_400)
             localFlagsFlow.update { it.copy(highlightedMessageId = null) }
+        }
+    }
+
+    suspend fun searchPeers(query: String): List<PeerUserDto> =
+        when (val res = chatRepository.searchUsers(query)) {
+            is ApiResult.Success -> res.data
+            is ApiResult.Error -> emptyList()
+        }
+
+    fun createGroupWith(title: String, memberIds: List<String>, onCreated: (String) -> Unit) {
+        viewModelScope.launch {
+            when (val res = groupStatusRepository.createGroup(title, memberIds)) {
+                is ApiResult.Success -> onCreated(res.data.id)
+                is ApiResult.Error -> showInfoMessage(res.message)
+            }
         }
     }
 

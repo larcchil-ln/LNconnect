@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnconnect.app.call.CallForegroundService
 import com.lnconnect.app.call.CallManager
 import com.lnconnect.app.call.CallPhase
+import com.lnconnect.app.data.local.ChatLockStore
 import com.lnconnect.app.data.local.PreferencesStore
 import com.lnconnect.app.data.local.UserPreferences
 import com.lnconnect.app.push.PushNotificationHelper
@@ -110,6 +111,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ChatLockStore.onAppForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        ChatLockStore.onAppBackground()
     }
 
     override fun onNewIntent(intent: Intent) {

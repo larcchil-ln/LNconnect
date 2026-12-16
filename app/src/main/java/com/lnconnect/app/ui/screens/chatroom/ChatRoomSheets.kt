@@ -68,8 +68,7 @@ fun AttachmentPickerSheet(
     onPickGallery: () -> Unit,
     onOpenCamera: () -> Unit,
     onOpenVideoNote: () -> Unit,
-    onPickDocument: () -> Unit,
-    onOpenWallpaper: () -> Unit
+    onPickDocument: () -> Unit
 ) {
     val colors = LNTheme.colors
     val spacing = LNTheme.spacing
@@ -135,16 +134,6 @@ fun AttachmentPickerSheet(
                     onClick = {
                         onDismiss()
                         onPickDocument()
-                    }
-                )
-                AttachOptionTile(
-                    icon = Icons.Rounded.Image,
-                    label = "Wallpaper",
-                    tint = colors.online,
-                    tag = "attach_wallpaper",
-                    onClick = {
-                        onDismiss()
-                        onOpenWallpaper()
                     }
                 )
             }
@@ -372,139 +361,6 @@ fun PendingAttachmentSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Kirim media", tint = Color.White)
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun WallpaperPickerSheet(
-    onDismiss: () -> Unit,
-    onPickCustomImage: () -> Unit,
-    onSelectPreset: (String?) -> Unit
-) {
-    val colors = LNTheme.colors
-    val spacing = LNTheme.spacing
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    val presets = listOf(
-        Triple("preset:ocean_mist", "Ocean Mist", listOf(Color(0xFF063B40), Color(0xFF2DD4BF))),
-        Triple("preset:forest", "Forest", listOf(Color(0xFF05382A), Color(0xFF0F6B4E))),
-        Triple("preset:emerald", "Emerald", listOf(Color(0xFF047857), Color(0xFF10B981))),
-        Triple("preset:mint", "Mint", listOf(Color(0xFF0A6C63), Color(0xFF5EEAD4))),
-        Triple("preset:deep_teal", "Deep Teal", listOf(Color(0xFF031F23), Color(0xFF14797E)))
-    )
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surface,
-        shape = LNTheme.shapes.sheet
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = spacing.xl, vertical = spacing.base),
-            verticalArrangement = Arrangement.spacedBy(spacing.md)
-        ) {
-            Text(
-                text = "Wallpaper Chat",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.textPrimary
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                presets.forEach { (key, label, palette) ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                onSelectPreset(key)
-                                onDismiss()
-                            }
-                            .padding(3.dp)
-                            .testTag("wallpaper_$key")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(72.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, colors.outline, RoundedCornerShape(12.dp))
-                        ) {
-                            if (key == "preset:ocean_mist") {
-                                Image(
-                                    painter = painterResource(id = R.drawable.lnconnect_ocean_mist_wallpaper),
-                                    contentDescription = label,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Brush.linearGradient(palette))
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onPickCustomImage()
-                    },
-                    shape = LNTheme.shapes.pill,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
-                        contentDescription = null,
-                        tint = colors.iconPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Pilih Foto", fontWeight = FontWeight.Medium)
-                }
-                OutlinedButton(
-                    onClick = {
-                        onSelectPreset(null)
-                        onDismiss()
-                    },
-                    shape = LNTheme.shapes.pill,
-                    border = BorderStroke(1.dp, colors.outline),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = colors.iconSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Reset Default")
                 }
             }
         }

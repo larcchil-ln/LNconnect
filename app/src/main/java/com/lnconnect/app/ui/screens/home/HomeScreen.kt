@@ -124,6 +124,7 @@ fun HomeScreen(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenChat: (String) -> Unit,
+    onOpenChatInfo: (String) -> Unit,
     onOpenStatusViewer: (String) -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenBlockedUsers: () -> Unit,
@@ -344,6 +345,7 @@ fun HomeScreen(
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
                                 onOpenChat = onOpenChat,
+                                onOpenChatInfo = onOpenChatInfo,
                                 onShowSnackbar = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },

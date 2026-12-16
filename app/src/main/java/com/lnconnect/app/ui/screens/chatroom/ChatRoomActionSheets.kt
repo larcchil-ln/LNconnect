@@ -1,5 +1,11 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import java.time.temporal.ChronoUnit
+import java.time.LocalDateTime
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,7 +76,6 @@ import com.lnconnect.app.ui.components.TimeFormatters
 import com.lnconnect.app.ui.components.UserAvatar
 import com.lnconnect.app.ui.theme.LNTheme
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 
 private val ReactionQuickSet = listOf("❤️", "😂", "😮", "😢", "🙏", "👍", "🔥")
@@ -396,18 +401,24 @@ fun ScheduleMessageSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var messageBody by remember(initialBody) { mutableStateOf(initialBody) }
 
-    val nowMs = System.currentTimeMillis()
-    val tomorrowMorningMs = remember(nowMs) {
-        val zone = ZoneId.systemDefault()
-        LocalDate.now(zone).plusDays(1).atTime(8, 0).atZone(zone).toInstant().toEpochMilli()
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5_000)
+            nowMs = System.currentTimeMillis()
+        }
     }
-    val presets = listOf(
-        "2 Menit Lagi" to (nowMs + 2 * 60_000L),
-        "15 Menit Lagi" to (nowMs + 15 * 60_000L),
-        "1 Jam Lagi" to (nowMs + 60 * 60_000L),
-        "Besok 08:00" to tomorrowMorningMs
-    )
-    var selectedTimeMs by remember { mutableStateOf(presets.first().second) }
+    // Awal: satu jam lagi, dibulatkan ke kelipatan 5 menit.
+    var selected by remember {
+        mutableStateOf(
+            LocalDateTime.now().plusHours(1).truncatedTo(ChronoUnit.MINUTES).let {
+                it.plusMinutes(((5 - it.minute % 5) % 5).toLong())
+            }
+        )
+    }
+    val selectedTimeMs = selected.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val timeValid = selectedTimeMs > nowMs + 60_000L &&
+        selectedTimeMs <= nowMs + SCHEDULE_MAX_DAYS * 86_400_000L
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -420,6 +431,7 @@ fun ScheduleMessageSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.xl, vertical = spacing.base),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -445,42 +457,18 @@ fun ScheduleMessageSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                presets.take(2).forEach { (label, ms) ->
-                    val active = selectedTimeMs == ms
-                    OutlinedButton(
-                        onClick = { selectedTimeMs = ms },
-                        shape = LNTheme.shapes.pill,
-                        border = BorderStroke(1.dp, if (active) colors.primaryEnd else colors.outline),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(label, color = if (active) colors.primaryEnd else colors.textSecondary)
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                presets.drop(2).forEach { (label, ms) ->
-                    val active = selectedTimeMs == ms
-                    OutlinedButton(
-                        onClick = { selectedTimeMs = ms },
-                        shape = LNTheme.shapes.pill,
-                        border = BorderStroke(1.dp, if (active) colors.primaryEnd else colors.outline),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(label, color = if (active) colors.primaryEnd else colors.textSecondary)
-                    }
-                }
-            }
+            DateTimeSchedulePicker(value = selected, onChange = { selected = it })
+
+            Text(
+                text = if (timeValid) "Dikirim ${selected.format(SCHEDULE_SUMMARY_FORMAT)}"
+                else "Pilih waktu minimal 1 menit dari sekarang, maksimal 30 hari.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (timeValid) colors.textSecondary else colors.danger
+            )
 
             GradientPillButton(
                 text = "Simpan Jadwal",
-                enabled = messageBody.isNotBlank(),
+                enabled = messageBody.isNotBlank() && timeValid,
                 onClick = { onSchedule(messageBody, selectedTimeMs) }
             )
 

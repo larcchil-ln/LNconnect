@@ -1,7 +1,11 @@
 package com.lnconnect.app.ui.screens.media
 
+import android.graphics.Outline
 import android.net.Uri
+import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -58,6 +63,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -65,6 +71,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.lnconnect.app.R
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.repo.ChatRepository
 import com.lnconnect.app.ui.components.PillSnackbarHost
@@ -97,7 +104,8 @@ fun MediaViewerScreen(
     caption: String,
     isViewOnce: Boolean,
     isIncoming: Boolean,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isVideoNote: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -161,6 +169,7 @@ fun MediaViewerScreen(
                         .build()
                         .apply {
                             setMediaItem(MediaItem.fromUri(uri))
+                            if (isVideoNote) repeatMode = Player.REPEAT_MODE_ONE
                             prepare()
                             playWhenReady = true
                         }
@@ -172,18 +181,60 @@ fun MediaViewerScreen(
                     }
                 }
 
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            player = exoPlayer
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
+                if (isVideoNote) {
+                    // Catatan video: tampil bulat di tengah layar (bukan fullscreen hasil rekaman).
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val diameter = (minOf(maxWidth, maxHeight) * 0.88f).coerceAtMost(420.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(diameter)
+                                .clip(CircleShape)
+                                .background(Color.Black)
+                                .pointerInput(exoPlayer) {
+                                    detectTapGestures(
+                                        onTap = { exoPlayer.playWhenReady = !exoPlayer.playWhenReady }
+                                    )
+                                }
+                                .testTag("video_note_viewer_circle")
+                        ) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    val playerView = LayoutInflater.from(ctx)
+                                        .inflate(R.layout.view_texture_player, null, false) as PlayerView
+                                    playerView.player = exoPlayer
+                                    playerView.layoutParams = FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    playerView.outlineProvider = object : ViewOutlineProvider() {
+                                        override fun getOutline(view: View, outline: Outline) {
+                                            outline.setOval(0, 0, view.width, view.height)
+                                        }
+                                    }
+                                    playerView.clipToOutline = true
+                                    playerView
+                                },
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+                } else {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                player = exoPlayer
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             } else {
                 AsyncImage(
                     model = mediaModel,
@@ -263,7 +314,7 @@ fun MediaViewerScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = senderName.ifBlank { "Media" },
+                            text = senderName.ifBlank { if (isVideoNote) "Catatan video" else "Media" },
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White
                         )

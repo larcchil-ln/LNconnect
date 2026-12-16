@@ -14,6 +14,7 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.lnconnect.app.MainActivity
 import com.lnconnect.app.R
+import com.lnconnect.app.data.local.ChatLockStore
 import java.util.concurrent.ConcurrentHashMap
 
 object PushNotificationHelper {
@@ -67,7 +68,8 @@ object PushNotificationHelper {
         }
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val displayBody = if (showPreview) {
+        val isLockedChat = ChatLockStore.isLocked(chatId)
+        val displayBody = if (showPreview && !isLockedChat) {
             bodyPreview.ifBlank { "Pesan baru" }
         } else {
             "Pesan baru masuk"
@@ -78,7 +80,7 @@ object PushNotificationHelper {
             lines.add(
                 MessageLine(
                     senderId = senderId,
-                    senderName = senderName,
+                    senderName = if (isLockedChat) "Obrolan terkunci" else senderName,
                     text = displayBody,
                     timestampMs = timestampMs
                 )
@@ -167,8 +169,12 @@ object PushNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(openPending)
-            .addAction(replyAction)
-            .addAction(markReadAction)
+            .apply {
+                if (!isLockedChat) {
+                    addAction(replyAction)
+                    addAction(markReadAction)
+                }
+            }
             .build()
 
         runCatching {

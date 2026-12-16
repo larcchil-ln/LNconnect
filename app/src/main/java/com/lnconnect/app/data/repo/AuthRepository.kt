@@ -26,6 +26,11 @@ import com.lnconnect.app.data.local.CryptoTokenStore
 import com.lnconnect.app.data.local.PreferencesStore
 import com.lnconnect.app.data.local.StoredSessionTokens
 import com.lnconnect.app.push.PushTokenManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +69,7 @@ class AuthRepository @Inject constructor(
     private val json: Json
 ) {
     private val refreshMutex = Mutex()
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _sessionStatus = MutableStateFlow<SessionStatus>(SessionStatus.Checking)
     val sessionStatus: StateFlow<SessionStatus> = _sessionStatus.asStateFlow()
@@ -167,6 +173,12 @@ class AuthRepository @Inject constructor(
         }
     }
 
+    /**
+     * Offline-first: bila token dan data pengguna sudah ada di perangkat, langsung anggap sesi
+     * valid (tanpa menunggu jaringan) supaya app bisa membuka halaman chat dari cache Room walau
+     * tanpa internet atau internet lambat. Validasi ke server berjalan di latar belakang dan baru
+     * mengeluarkan pengguna jika server benar-benar menolak sesi (token dicabut/kedaluwarsa).
+     */
     suspend fun restoreSessionOnLaunch(): SessionStatus {
         preferencesStore.getServerBaseUrl()
         val stored = tokenStore.getTokens()
@@ -177,50 +189,68 @@ class AuthRepository @Inject constructor(
             return SessionStatus.Unauthenticated
         }
 
-        // If access token is near expiry, refresh proactively
-        val nowSec = System.currentTimeMillis() / 1000L
-        if (stored.expiresAtSec - nowSec < 60L) {
-            val refreshed = refreshAccessToken()
-            if (!refreshed) {
-                // If offline and we have cached user, allow offline session view; if explicitly revoked, clear
-                if (cachedUser != null && preferencesStore.getServerBaseUrlFast().isNotBlank()) {
-                    _sessionStatus.value = SessionStatus.Authenticated(cachedUser)
-                    return _sessionStatus.value
-                }
-            }
+        if (cachedUser != null) {
+            _sessionStatus.value = SessionStatus.Authenticated(cachedUser)
+            backgroundScope.launch { validateSessionInBackground(stored) }
+            return _sessionStatus.value
         }
 
-        val meResult = safeCall { authApi.getMe() }
-        return when (meResult) {
-            is ApiResult.Success -> {
-                val entity = meResult.data.toEntity(isCurrent = true)
-                userDao.upsertUser(entity)
-                _sessionStatus.value = SessionStatus.Authenticated(entity)
+        // Tidak ada cache pengguna (instalasi/data baru): perlu jaringan, tapi dibatasi waktunya.
+        val result = withTimeoutOrNull(NO_CACHE_RESTORE_TIMEOUT_MS) { fetchAndPersistCurrentUser(stored) }
+        return when (result) {
+            is UserEntity -> {
+                _sessionStatus.value = SessionStatus.Authenticated(result)
                 _sessionStatus.value
             }
-            is ApiResult.Error -> {
-                if (meResult.statusCode == 401) {
-                    val refreshed = refreshAccessToken()
-                    if (refreshed) {
-                        val retryMe = safeCall { authApi.getMe() }
-                        if (retryMe is ApiResult.Success) {
-                            val entity = retryMe.data.toEntity(isCurrent = true)
-                            userDao.upsertUser(entity)
-                            _sessionStatus.value = SessionStatus.Authenticated(entity)
-                            return _sessionStatus.value
-                        }
-                    }
-                    clearLocalSession()
-                    SessionStatus.Unauthenticated
-                } else if (cachedUser != null) {
-                    // Offline or server not yet reachable: keep local cached user ready
-                    _sessionStatus.value = SessionStatus.Authenticated(cachedUser)
-                    _sessionStatus.value
-                } else {
+            else -> {
+                _sessionStatus.value = SessionStatus.Unauthenticated
+                SessionStatus.Unauthenticated
+            }
+        }
+    }
+
+    private suspend fun validateSessionInBackground(stored: StoredSessionTokens) {
+        try {
+            val nowSec = System.currentTimeMillis() / 1000L
+            if (stored.expiresAtSec - nowSec < 60L) {
+                refreshAccessToken()
+                if (tokenStore.getTokens() == null) {
+                    // refresh ditolak server (401/403) -> sesi sudah dibersihkan
                     _sessionStatus.value = SessionStatus.Unauthenticated
-                    SessionStatus.Unauthenticated
+                    return
                 }
             }
+            val me = safeCall { authApi.getMe() }
+            if (me is ApiResult.Success) {
+                userDao.upsertUser(me.data.toEntity(isCurrent = true))
+            } else if (me is ApiResult.Error && me.statusCode == 401) {
+                // Authenticator sudah mencoba refresh; 401 di sini berarti sesi memang tidak valid.
+                if (!refreshAccessToken()) {
+                    if (tokenStore.getTokens() == null) {
+                        _sessionStatus.value = SessionStatus.Unauthenticated
+                    }
+                }
+            }
+            // Error jaringan/server lain: abaikan, tetap pakai sesi lokal.
+        } catch (_: Exception) {
+            // Offline atau server lambat: tetap pakai sesi lokal.
+        }
+    }
+
+    private suspend fun fetchAndPersistCurrentUser(stored: StoredSessionTokens): UserEntity? {
+        val nowSec = System.currentTimeMillis() / 1000L
+        if (stored.expiresAtSec - nowSec < 60L) refreshAccessToken()
+        var me = safeCall { authApi.getMe() }
+        if (me is ApiResult.Error && me.statusCode == 401 && refreshAccessToken()) {
+            me = safeCall { authApi.getMe() }
+        }
+        return if (me is ApiResult.Success) {
+            val entity = me.data.toEntity(isCurrent = true)
+            userDao.upsertUser(entity)
+            entity
+        } else {
+            if (me is ApiResult.Error && me.statusCode == 401) clearLocalSession()
+            null
         }
     }
 
@@ -415,5 +445,9 @@ class AuthRepository @Inject constructor(
         } catch (e: Exception) {
             ApiResult.Error(e.message ?: "Terjadi kesalahan tak terduga.")
         }
+    }
+
+    private companion object {
+        const val NO_CACHE_RESTORE_TIMEOUT_MS = 4_000L
     }
 }

@@ -2,9 +2,14 @@ package com.lnconnect.app.data.api
 
 import com.lnconnect.app.data.local.CryptoTokenStore
 import com.lnconnect.app.data.local.PreferencesStore
+import com.lnconnect.app.data.repo.AuthRepository
+import kotlinx.coroutines.runBlocking
+import okhttp3.Authenticator
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
+import okhttp3.Route
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -70,5 +75,66 @@ class AuthHeaderInterceptor @Inject constructor(
             original
         }
         return chain.proceed(request)
+    }
+}
+
+/**
+ * Memperbarui access token (masa berlaku 15 menit) secara otomatis saat server membalas 401,
+ * lalu mengulang request yang sama. Berlaku untuk semua request OkHttp: API, upload avatar,
+ * pemuatan gambar Coil, dan unduhan media.
+ */
+@Singleton
+class TokenRefreshAuthenticator @Inject constructor(
+    private val tokenStore: CryptoTokenStore,
+    private val authRepository: dagger.Lazy<AuthRepository>
+) : Authenticator {
+
+    private val lock = Any()
+
+    override fun authenticate(route: Route?, response: Response): Request? {
+        val path = response.request.url.encodedPath
+        if (AUTH_FREE_SUFFIXES.any { path.endsWith(it) }) return null
+        if (responseCount(response) >= 2) return null
+
+        val sentToken = response.request.header("Authorization")
+            ?.removePrefix("Bearer ")
+            ?.trim()
+
+        val freshToken: String? = synchronized(lock) {
+            val current = runBlocking { tokenStore.getTokens() } ?: return@synchronized null
+            if (!sentToken.isNullOrBlank() && current.accessToken != sentToken) {
+                // Thread lain sudah memperbarui token; cukup ulangi dengan token baru.
+                current.accessToken
+            } else {
+                val refreshed = runBlocking { authRepository.get().refreshAccessToken() }
+                if (refreshed) runBlocking { tokenStore.getTokens() }?.accessToken else null
+            }
+        }
+
+        if (freshToken.isNullOrBlank()) return null
+        return response.request.newBuilder()
+            .header("Authorization", "Bearer $freshToken")
+            .build()
+    }
+
+    private fun responseCount(response: Response): Int {
+        var count = 1
+        var prior = response.priorResponse
+        while (prior != null) {
+            count++
+            prior = prior.priorResponse
+        }
+        return count
+    }
+
+    private companion object {
+        val AUTH_FREE_SUFFIXES = listOf(
+            "/api/auth/login",
+            "/api/auth/register",
+            "/api/auth/refresh",
+            "/api/auth/recover",
+            "/api/auth/name-available",
+            "/api/health"
+        )
     }
 }

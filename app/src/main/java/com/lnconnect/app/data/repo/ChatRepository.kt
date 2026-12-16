@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import com.lnconnect.app.data.local.ChatLockStore
 import com.lnconnect.app.data.api.ChatApi
 import com.lnconnect.app.data.api.ChatDto
 import com.lnconnect.app.data.api.ChatPrefsRequest
@@ -198,6 +199,7 @@ class ChatRepository @Inject constructor(
     fun isChatCurrentlyOpen(chatId: String): Boolean = openChatId == chatId
 
     suspend fun setOpenChat(chatId: String?) {
+        if (chatId != null && ChatLockStore.isHidden(chatId)) return
         openChatId = chatId
         if (chatId != null) {
             PushNotificationHelper.clearChatNotifications(context, chatId)
@@ -845,6 +847,7 @@ class ChatRepository @Inject constructor(
     }
 
     suspend fun markChatRead(chatId: String) {
+        if (ChatLockStore.isHidden(chatId)) return
         val myId = tokenStore.getTokens()?.userId ?: return
         val unreadIds = chatDao.getUnreadIncomingIds(chatId, myId)
         if (unreadIds.isNotEmpty()) {

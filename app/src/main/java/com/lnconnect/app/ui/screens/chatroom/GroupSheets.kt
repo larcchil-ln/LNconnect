@@ -74,13 +74,14 @@ fun CreateGroupSheet(
     errorMessage: String?,
     onQueryChange: (String) -> Unit,
     onDismiss: () -> Unit,
-    onCreateGroup: (String, List<String>) -> Unit
+    onCreateGroup: (String, List<String>) -> Unit,
+    initialMembers: List<PeerUserDto> = emptyList()
 ) {
     val colors = LNTheme.colors
     val spacing = LNTheme.spacing
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember { mutableStateOf("") }
-    val pickedUsers = remember { mutableStateListOf<PeerUserDto>() }
+    val pickedUsers = remember { mutableStateListOf<PeerUserDto>().apply { addAll(initialMembers) } }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

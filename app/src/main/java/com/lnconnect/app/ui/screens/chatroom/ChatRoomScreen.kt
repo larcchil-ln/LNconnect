@@ -1,5 +1,11 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import kotlinx.coroutines.delay
+import com.lnconnect.app.ui.components.rememberDeviceAuth
+import com.lnconnect.app.push.PushNotificationHelper
+import com.lnconnect.app.data.local.ChatLockStore
+import com.lnconnect.app.data.api.PeerUserDto
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -78,7 +84,6 @@ import androidx.compose.material.icons.rounded.ScheduleSend
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -158,6 +163,8 @@ fun ChatRoomScreen(
     onOpenCamera: (startVideoNote: Boolean) -> Unit = {},
     onOpenMediaViewer: (LNRoute.MediaViewer) -> Unit = {},
     onBack: () -> Unit,
+    initialShowInfo: Boolean = false,
+    onOpenChat: (String) -> Unit = {},
     viewModel: ChatRoomViewModel = hiltViewModel()
 ) {
     val colors = LNTheme.colors
@@ -174,9 +181,13 @@ fun ChatRoomScreen(
 
     var showEmojiDrawer by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
-    var showWallpaperSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showBlockConfirm by remember { mutableStateOf(false) }
+    var showInfo by rememberSaveable { mutableStateOf(initialShowInfo) }
+    var showNewGroup by remember { mutableStateOf(false) }
+    val lockedChats by ChatLockStore.locked.collectAsStateWithLifecycle()
+    val unlockedChats by ChatLockStore.unlocked.collectAsStateWithLifecycle()
+    val deviceAuth = rememberDeviceAuth()
     var showStickerMakerSheet by remember { mutableStateOf(false) }
     var activeVideoLinkPreview by remember { mutableStateOf<LinkPreviewData?>(null) }
 
@@ -184,12 +195,6 @@ fun ChatRoomScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) viewModel.onVisualMediaPicked(uri)
-    }
-
-    val wallpaperLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) viewModel.setWallpaperFromUri(uri)
     }
 
     val groupAvatarLauncher = rememberLauncherForActivityResult(
@@ -341,13 +346,22 @@ fun ChatRoomScreen(
     val chat = uiState.chat
     val isGroup = chat?.type == "group"
 
+    if (uiState.chatId in lockedChats && uiState.chatId !in unlockedChats) {
+        LockedChatGate(
+            title = chat?.title.orEmpty(),
+            onUnlock = {
+                deviceAuth("Buka obrolan terkunci") {
+                    ChatLockStore.unlock(uiState.chatId)
+                    viewModel.onResumeRoom()
+                }
+            },
+            onBack = onBack
+        )
+        return
+    }
+
     AuroraBackground {
         Box(modifier = Modifier.fillMaxSize()) {
-            ChatWallpaperBackground(
-                wallpaperKey = chat?.wallpaperKey,
-                modifier = Modifier.fillMaxSize()
-            )
-
             Scaffold(
                 containerColor = Color.Transparent,
                 snackbarHost = { PillSnackbarHost(snackbarHostState) },
@@ -380,7 +394,8 @@ fun ChatRoomScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(LNTheme.shapes.small)
-                                        .clickable(enabled = isGroup) { viewModel.openGroupInfo() }
+                                        .clickable(enabled = chat != null) { showInfo = true }
+                                        .testTag("chatroom_profile_header")
                                         .padding(vertical = 2.dp)
                                 ) {
                                     with(sharedTransitionScope) {
@@ -431,7 +446,7 @@ fun ChatRoomScreen(
                                         } else {
                                             val subtitle = when {
                                                 chat == null -> ""
-                                                isGroup -> "${chat.memberCount} anggota • Ketuk info"
+                                                isGroup -> "${chat.memberCount} anggota"
                                                 else -> TimeFormatters.formatLastSeen(chat.peerOnline, chat.peerLastSeen)
                                             }
                                             Text(
@@ -513,14 +528,6 @@ fun ChatRoomScreen(
                                             onClick = {
                                                 showOverflowMenu = false
                                                 viewModel.setShowScheduleSheet(true)
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Wallpaper Chat") },
-                                            leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                showWallpaperSheet = true
                                             }
                                         )
                                         if (!isGroup && chat?.peerUserId != null) {
@@ -681,6 +688,7 @@ fun ChatRoomScreen(
                             }
                         } else {
                             val zone = remember { ZoneId.systemDefault() }
+                            val messagesById = remember(uiState.messages) { uiState.messages.associateBy { it.id } }
                             LazyColumn(
                                 state = listState,
                                 reverseLayout = true,
@@ -746,10 +754,14 @@ fun ChatRoomScreen(
                                             }
                                         }
 
+                                        val replyTarget = msg.replyToId?.let { messagesById[it] }
+
                                         SwipeToReplyBubble(
                                             message = msg,
                                             isGroupChat = isGroup,
                                             meta = viewModel.parseMediaMeta(msg.mediaMetaJson),
+                                            replyTarget = replyTarget,
+                                            replyTargetMeta = viewModel.parseMediaMeta(replyTarget?.mediaMetaJson),
                                             reactions = viewModel.parseReactions(msg.reactionsJson),
                                             playbackState = uiState.voicePlaybackState,
                                             isOutgoing = isOutgoing,
@@ -784,7 +796,9 @@ fun ChatRoomScreen(
                                                         senderName = target.senderName,
                                                         caption = target.body,
                                                         isViewOnce = target.viewOnce,
-                                                        isIncoming = target.senderId != uiState.currentUserId
+                                                        isIncoming = target.senderId != uiState.currentUserId,
+                                                        isVideoNote = target.type == "video" &&
+                                                            viewModel.parseMediaMeta(target.mediaMetaJson)?.isVideoNote == true
                                                     )
                                                 )
                                             },
@@ -906,12 +920,16 @@ fun ChatRoomScreen(
                                             color = colors.iconPrimary
                                         )
                                         Text(
-                                            text = (editing?.body ?: reply?.body?.ifBlank { reply.type }).orEmpty(),
+                                            text = editing?.body
+                                                ?: replyPreviewText(reply, viewModel.parseMediaMeta(reply?.mediaMetaJson), null),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = colors.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    if (editing == null) {
+                                        ReplyThumbnail(reply, viewModel.parseMediaMeta(reply?.mediaMetaJson))
                                     }
                                     IconButton(
                                         onClick = {
@@ -1109,8 +1127,7 @@ fun ChatRoomScreen(
             },
             onOpenCamera = { onOpenCamera(false) },
             onOpenVideoNote = { onOpenCamera(true) },
-            onPickDocument = { docLauncher.launch(arrayOf("*/*")) },
-            onOpenWallpaper = { showWallpaperSheet = true }
+            onPickDocument = { docLauncher.launch(arrayOf("*/*")) }
         )
     }
 
@@ -1149,18 +1166,6 @@ fun ChatRoomScreen(
         )
     }
 
-    if (showWallpaperSheet) {
-        WallpaperPickerSheet(
-            onDismiss = { showWallpaperSheet = false },
-            onPickCustomImage = {
-                wallpaperLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            onSelectPreset = viewModel::setWallpaperPreset
-        )
-    }
-
     val actionMsg = uiState.selectedActionMessage
     if (actionMsg != null) {
         MessageActionSheet(
@@ -1193,6 +1198,89 @@ fun ChatRoomScreen(
             chats = uiState.allChats,
             onDismiss = viewModel::dismissForwardPicker,
             onForward = viewModel::forwardMessageTo
+        )
+    }
+
+    val infoChat = chat
+    if (showInfo && infoChat != null) {
+        ChatInfoScreen(
+            chat = infoChat,
+            messages = uiState.messages,
+            isLocked = uiState.chatId in lockedChats,
+            snackbarHostState = snackbarHostState,
+            onBack = { showInfo = false },
+            onCall = launchPeerCall,
+            onSearch = {
+                showInfo = false
+                viewModel.toggleInChatSearch(true)
+            },
+            onOpenMedia = { target ->
+                val pathOrKey = target.localMediaPath?.takeIf { File(it).exists() } ?: target.mediaKey
+                if (pathOrKey != null) {
+                    onOpenMediaViewer(
+                        LNRoute.MediaViewer(
+                            messageId = target.id,
+                            type = target.type,
+                            mediaKeyOrPath = pathOrKey,
+                            senderName = target.senderName,
+                            caption = target.body,
+                            isViewOnce = false,
+                            isIncoming = target.senderId != uiState.currentUserId,
+                            isVideoNote = target.type == "video" &&
+                                viewModel.parseMediaMeta(target.mediaMetaJson)?.isVideoNote == true
+                        )
+                    )
+                }
+            },
+            onOpenDocument = viewModel::openDocumentMessage,
+            parseMeta = viewModel::parseMediaMeta,
+            onDisappearing = { viewModel.setShowDisappearingSheet(true) },
+            onToggleLock = { enable ->
+                val started = deviceAuth(if (enable) "Kunci obrolan ini" else "Buka kunci obrolan") {
+                    ChatLockStore.setLocked(uiState.chatId, enable)
+                    if (enable) PushNotificationHelper.clearChatNotifications(context, uiState.chatId)
+                }
+                if (!started) viewModel.showInfoMessage("Aktifkan kunci layar (PIN/sidik jari) di HP dulu.")
+            },
+            onCreateGroup = { showNewGroup = true },
+            onGroupInfo = viewModel::openGroupInfo
+        )
+    }
+
+    if (showNewGroup && infoChat?.peerUserId != null) {
+        var query by remember { mutableStateOf("") }
+        var results by remember { mutableStateOf(emptyList<PeerUserDto>()) }
+        var searching by remember { mutableStateOf(false) }
+        LaunchedEffect(query) {
+            if (query.trim().length < 2) {
+                results = emptyList()
+                searching = false
+            } else {
+                searching = true
+                delay(300)
+                results = viewModel.searchPeers(query.trim())
+                searching = false
+            }
+        }
+        CreateGroupSheet(
+            searchQuery = query,
+            searchResults = results,
+            isSearching = searching,
+            errorMessage = null,
+            onQueryChange = { query = it },
+            onDismiss = { showNewGroup = false },
+            onCreateGroup = { title, ids ->
+                showNewGroup = false
+                viewModel.createGroupWith(title, ids, onOpenChat)
+            },
+            initialMembers = listOf(
+                PeerUserDto(
+                    id = infoChat.peerUserId,
+                    username = infoChat.peerUsername.orEmpty(),
+                    displayName = infoChat.peerDisplayName ?: infoChat.title,
+                    avatarKey = infoChat.peerAvatarKey
+                )
+            )
         )
     }
 

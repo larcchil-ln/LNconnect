@@ -2,6 +2,8 @@ package com.lnconnect.app.ui.screens.chatlist
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lnconnect.app.call.CallManager
+import com.lnconnect.app.data.local.ChatLockStore
 import com.lnconnect.app.data.api.PeerUserDto
 import com.lnconnect.app.data.api.SearchMessageHitDto
 import com.lnconnect.app.data.api.StarredMessageDto
@@ -61,8 +63,20 @@ data class ChatListUiState(
 class ChatListViewModel @Inject constructor(
     private val chatRepository: ChatRepository,
     private val groupStatusRepository: GroupStatusRepository,
-    private val tokenStore: CryptoTokenStore
+    private val tokenStore: CryptoTokenStore,
+    private val callManager: CallManager
 ) : ViewModel() {
+
+    fun startCall(chat: ChatEntity, isVideo: Boolean) {
+        callManager.startOutgoingCall(
+            peerId = chat.peerUserId ?: return,
+            peerName = chat.peerDisplayName ?: chat.title,
+            peerUsername = chat.peerUsername.orEmpty(),
+            peerAvatarKey = chat.peerAvatarKey,
+            chatId = chat.id,
+            isVideo = isVideo
+        )
+    }
 
     private val filterFlow = MutableStateFlow(ChatFilter.ALL)
     private val searchQueryFlow = MutableStateFlow("")
@@ -92,6 +106,14 @@ class ChatListViewModel @Inject constructor(
         viewModelScope.launch {
             val uid = tokenStore.getTokens()?.userId.orEmpty()
             extraStateFlow.update { it.copy(currentUserId = uid) }
+        }
+        viewModelScope.launch {
+            callManager.callBannerError.collect { err ->
+                if (!err.isNullOrBlank()) {
+                    extraStateFlow.update { it.copy(snackbarMessage = err) }
+                    callManager.consumeBannerError()
+                }
+            }
         }
     }
 
@@ -137,7 +159,7 @@ class ChatListViewModel @Inject constructor(
             (active + archived).filter {
                 it.title.lowercase().contains(q) ||
                     (it.peerUsername?.lowercase()?.contains(q) == true) ||
-                    (it.lastMessageText?.lowercase()?.contains(q) == true)
+                    (!ChatLockStore.isLocked(it.id) && it.lastMessageText?.lowercase()?.contains(q) == true)
             }
         }
 
@@ -146,7 +168,7 @@ class ChatListViewModel @Inject constructor(
             archivedCount = archivedCount,
             filter = filter,
             searchQuery = query,
-            messageHits = hits,
+            messageHits = hits.filterNot { ChatLockStore.isLocked(it.chatId) },
             selectedIds = selected,
             isRefreshing = refreshing,
             socketState = sock,
@@ -160,7 +182,7 @@ class ChatListViewModel @Inject constructor(
             newChatSearching = extra.newChatSearching,
             newChatError = extra.newChatError,
             showStarredSheet = extra.showStarredSheet,
-            starredMessages = extra.starredMessages,
+            starredMessages = extra.starredMessages.filterNot { ChatLockStore.isLocked(it.chatId) },
             isLoadingStars = extra.isLoadingStars
         )
     }.stateIn(

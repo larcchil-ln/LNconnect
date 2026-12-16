@@ -3,7 +3,10 @@ package com.lnconnect.app.call
 import android.content.Context
 import com.lnconnect.app.data.api.IceServerDto
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.webrtc.AudioSource
@@ -17,9 +20,12 @@ import org.webrtc.EglBase
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpParameters
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
@@ -27,8 +33,14 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+import java.nio.ByteBuffer
 import javax.inject.Inject
 import javax.inject.Singleton
+
+// Ukuran sensor kamera berorientasi lanskap; WebRTC memutar sendiri ke potret.
+private const val CAPTURE_WIDTH = 1280
+private const val CAPTURE_HEIGHT = 720
+private const val CAPTURE_FPS = 30
 
 @Singleton
 class WebRtcCallClient @Inject constructor(
@@ -46,6 +58,16 @@ class WebRtcCallClient @Inject constructor(
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var videoSource: VideoSource? = null
     private var localVideoTrackInternal: VideoTrack? = null
+
+    private var videoSender: RtpSender? = null
+    private var fxChannel: DataChannel? = null
+
+    // Emote & filter wajah dikirim lewat data channel, jadi server tidak perlu diubah.
+    private val _fxMessages = MutableSharedFlow<String>(extraBufferCapacity = 32)
+    val fxMessages: SharedFlow<String> = _fxMessages.asSharedFlow()
+
+    private val _fxReady = MutableStateFlow(false)
+    val fxReady: StateFlow<Boolean> = _fxReady.asStateFlow()
 
     private val pendingRemoteIce = mutableListOf<IceCandidate>()
     private var hasRemoteDescription = false
@@ -181,6 +203,7 @@ class WebRtcCallClient @Inject constructor(
         }) ?: return
 
         peerConnection = pc
+        openFxChannel(pc)
 
         val audioConstraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
@@ -197,6 +220,16 @@ class WebRtcCallClient @Inject constructor(
 
         if (isVideo) {
             setupLocalVideo(pcFactory, egl, pc)
+        } else if (isCaller) {
+            // Siapkan jalur video kosong agar panggilan suara bisa beralih ke video
+            // tanpa negosiasi ulang.
+            videoSender = pc.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                RtpTransceiver.RtpTransceiverInit(
+                    RtpTransceiver.RtpTransceiverDirection.SEND_RECV,
+                    listOf("LN_STREAM")
+                )
+            )?.sender
         }
 
         if (isCaller) {
@@ -207,7 +240,7 @@ class WebRtcCallClient @Inject constructor(
     private fun setupLocalVideo(
         pcFactory: PeerConnectionFactory,
         egl: EglBase,
-        pc: PeerConnection
+        pc: PeerConnection?
     ) {
         val enumerator = Camera2Enumerator(context)
         val deviceName = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
@@ -223,14 +256,35 @@ class WebRtcCallClient @Inject constructor(
         val vSource = pcFactory.createVideoSource(capturer.isScreencast)
         videoSource = vSource
         capturer.initialize(sth, context, vSource.capturerObserver)
-        runCatching { capturer.startCapture(720, 1280, 30) }
+        runCatching { capturer.startCapture(CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_FPS) }
 
         val vTrack = pcFactory.createVideoTrack("LN_VIDEO_0", vSource).apply {
             setEnabled(true)
         }
         localVideoTrackInternal = vTrack
         _localVideoTrack.value = vTrack
-        pc.addTrack(vTrack, listOf("LN_STREAM"))
+        val existing = videoSender
+        if (existing != null) {
+            existing.setTrack(vTrack, false)
+            tuneVideoSender(existing)
+        } else if (pc != null) {
+            val sender = pc.addTrack(vTrack, listOf("LN_STREAM"))
+            videoSender = sender
+            tuneVideoSender(sender)
+        }
+    }
+
+    // Bitrate cukup untuk 720p; saat jaringan lemah, turunkan secara seimbang agar tetap mulus.
+    private fun tuneVideoSender(sender: RtpSender) {
+        runCatching {
+            val params = sender.parameters
+            params.degradationPreference = RtpParameters.DegradationPreference.BALANCED
+            params.encodings.forEach {
+                it.maxBitrateBps = 2_500_000
+                it.maxFramerate = CAPTURE_FPS
+            }
+            sender.parameters = params
+        }
     }
 
     private fun createOffer(onLocalSdp: (SessionDescription) -> Unit) {
@@ -261,6 +315,7 @@ class WebRtcCallClient @Inject constructor(
             override fun onSetSuccess() {
                 hasRemoteDescription = true
                 flushPendingIce()
+                attachVideoTransceiver(pc)
                 val constraints = MediaConstraints().apply {
                     mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
                     mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
@@ -314,10 +369,55 @@ class WebRtcCallClient @Inject constructor(
         localAudioTrack?.setEnabled(!muted)
     }
 
+    private fun attachVideoTransceiver(pc: PeerConnection) {
+        val transceiver = pc.transceivers.firstOrNull {
+            it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
+        } ?: return
+        transceiver.setDirection(RtpTransceiver.RtpTransceiverDirection.SEND_RECV)
+        videoSender = transceiver.sender
+    }
+
+    private fun openFxChannel(pc: PeerConnection) {
+        val init = DataChannel.Init().apply {
+            negotiated = true
+            id = 1
+        }
+        val channel = pc.createDataChannel("ln_fx", init) ?: return
+        fxChannel = channel
+        channel.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previousAmount: Long) = Unit
+            override fun onStateChange() {
+                _fxReady.value = runCatching { channel.state() == DataChannel.State.OPEN }
+                    .getOrDefault(false)
+            }
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                val bytes = ByteArray(buffer.data.remaining())
+                buffer.data.get(bytes)
+                _fxMessages.tryEmit(String(bytes, Charsets.UTF_8))
+            }
+        })
+    }
+
+    fun sendFx(message: String) {
+        val channel = fxChannel ?: return
+        runCatching {
+            if (channel.state() == DataChannel.State.OPEN) {
+                channel.send(DataChannel.Buffer(ByteBuffer.wrap(message.toByteArray()), false))
+            }
+        }
+    }
+
     fun setCameraEnabled(enabled: Boolean) {
+        if (enabled && videoCapturer == null) {
+            // Kamera dinyalakan di tengah panggilan suara.
+            val pcFactory = factory ?: return
+            val egl = eglBase ?: return
+            setupLocalVideo(pcFactory, egl, peerConnection)
+            return
+        }
         localVideoTrackInternal?.setEnabled(enabled)
         if (enabled) {
-            runCatching { videoCapturer?.startCapture(720, 1280, 30) }
+            runCatching { videoCapturer?.startCapture(CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_FPS) }
         } else {
             runCatching { videoCapturer?.stopCapture() }
         }
@@ -340,6 +440,13 @@ class WebRtcCallClient @Inject constructor(
         _iceState.value = PeerConnection.IceConnectionState.CLOSED
         hasRemoteDescription = false
         synchronized(pendingRemoteIce) { pendingRemoteIce.clear() }
+
+        _fxReady.value = false
+        runCatching { fxChannel?.unregisterObserver() }
+        runCatching { fxChannel?.close() }
+        runCatching { fxChannel?.dispose() }
+        fxChannel = null
+        videoSender = null
 
         runCatching { videoCapturer?.stopCapture() }
         runCatching { videoCapturer?.dispose() }
