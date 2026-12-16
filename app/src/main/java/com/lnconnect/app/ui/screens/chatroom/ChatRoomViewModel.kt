@@ -1,15 +1,33 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lnconnect.app.call.CallManager
+import com.lnconnect.app.data.api.GroupDetailDto
+import com.lnconnect.app.data.api.MediaMeta
+import com.lnconnect.app.data.api.PeerUserDto
+import com.lnconnect.app.data.api.ReactionSummaryDto
+import com.lnconnect.app.data.api.ScheduledMessageDto
 import com.lnconnect.app.data.db.ChatEntity
 import com.lnconnect.app.data.db.MessageEntity
 import com.lnconnect.app.data.local.CryptoTokenStore
+import com.lnconnect.app.data.media.MediaHelper
+import com.lnconnect.app.data.media.PreparedMedia
+import com.lnconnect.app.data.media.VoiceAudioPlayer
+import com.lnconnect.app.data.media.VoicePlaybackState
+import com.lnconnect.app.data.media.VoiceRecordState
+import com.lnconnect.app.data.media.VoiceRecorder
 import com.lnconnect.app.data.repo.ApiResult
+import com.lnconnect.app.data.repo.AuthRepository
 import com.lnconnect.app.data.repo.ChatRepository
+import com.lnconnect.app.data.repo.GroupStatusRepository
 import com.lnconnect.app.data.ws.SocketState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,28 +38,64 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import javax.inject.Inject
+
+data class PendingMediaDraft(
+    val type: String,
+    val prepared: PreparedMedia,
+    val caption: String = "",
+    val viewOnce: Boolean = false
+)
 
 data class ChatRoomUiState(
     val chatId: String = "",
     val chat: ChatEntity? = null,
     val messages: List<MessageEntity> = emptyList(),
+    val allChats: List<ChatEntity> = emptyList(),
     val currentUserId: String = "",
     val inputText: String = "",
     val replyTo: MessageEntity? = null,
+    val editingMessage: MessageEntity? = null,
+    val selectedActionMessage: MessageEntity? = null,
+    val forwardingMessage: MessageEntity? = null,
     val highlightedMessageId: String? = null,
     val isLoadingOlder: Boolean = false,
     val hasMoreOlder: Boolean = true,
     val socketState: SocketState = SocketState.Disconnected,
     val isNetworkAvailable: Boolean = true,
-    val errorBanner: String? = null
+    val errorBanner: String? = null,
+    val voiceRecordState: VoiceRecordState = VoiceRecordState(),
+    val voicePlaybackState: VoicePlaybackState = VoicePlaybackState(),
+    val pendingAttachment: PendingMediaDraft? = null,
+    val isPreparingMedia: Boolean = false,
+    val showInChatSearch: Boolean = false,
+    val inChatSearchQuery: String = "",
+    val inChatSearchHitIds: List<String> = emptyList(),
+    val activeSearchHitIndex: Int = 0,
+    val showDisappearingSheet: Boolean = false,
+    val showScheduleSheet: Boolean = false,
+    val scheduledMessages: List<ScheduledMessageDto> = emptyList(),
+    val showGroupInfoSheet: Boolean = false,
+    val groupDetail: GroupDetailDto? = null,
+    val groupMemberSearchQuery: String = "",
+    val groupMemberSearchResults: List<PeerUserDto> = emptyList(),
+    val isGroupBusy: Boolean = false,
+    val snackbarMessage: String? = null
 )
 
 @HiltViewModel
 class ChatRoomViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
+    @ApplicationContext private val context: Context,
+    private val authRepository: AuthRepository,
     private val chatRepository: ChatRepository,
-    private val tokenStore: CryptoTokenStore
+    private val groupStatusRepository: GroupStatusRepository,
+    private val tokenStore: CryptoTokenStore,
+    private val mediaHelper: MediaHelper,
+    private val voiceRecorder: VoiceRecorder,
+    private val voiceAudioPlayer: VoiceAudioPlayer,
+    private val callManager: CallManager
 ) : ViewModel() {
 
     val chatId: String = savedStateHandle["chatId"] ?: ""
@@ -49,17 +103,39 @@ class ChatRoomViewModel @Inject constructor(
     private val inputTextFlow = MutableStateFlow("")
     private val replyToFlow = MutableStateFlow<MessageEntity?>(null)
     private val localFlagsFlow = MutableStateFlow(RoomLocalFlags())
+    private val pendingAttachmentFlow = MutableStateFlow<PendingMediaDraft?>(null)
+    private val groupSheetFlow = MutableStateFlow(GroupSheetState())
 
     private var oldestCursor: Long? = null
     private var typingIdleJob: Job? = null
     private var draftSaveJob: Job? = null
+    private var groupSearchJob: Job? = null
 
     private data class RoomLocalFlags(
         val currentUserId: String = "",
         val highlightedMessageId: String? = null,
+        val editingMessage: MessageEntity? = null,
+        val selectedActionMessage: MessageEntity? = null,
+        val forwardingMessage: MessageEntity? = null,
         val isLoadingOlder: Boolean = false,
         val hasMoreOlder: Boolean = true,
-        val errorBanner: String? = null
+        val errorBanner: String? = null,
+        val isPreparingMedia: Boolean = false,
+        val showInChatSearch: Boolean = false,
+        val inChatSearchQuery: String = "",
+        val activeSearchHitIndex: Int = 0,
+        val showDisappearingSheet: Boolean = false,
+        val showScheduleSheet: Boolean = false,
+        val scheduledMessages: List<ScheduledMessageDto> = emptyList(),
+        val snackbarMessage: String? = null
+    )
+
+    private data class GroupSheetState(
+        val showGroupInfoSheet: Boolean = false,
+        val groupDetail: GroupDetailDto? = null,
+        val memberSearchQuery: String = "",
+        val memberSearchResults: List<PeerUserDto> = emptyList(),
+        val isBusy: Boolean = false
     )
 
     init {
@@ -74,40 +150,89 @@ class ChatRoomViewModel @Inject constructor(
 
             chatRepository.setOpenChat(chatId)
             syncInitial()
+            loadScheduledMessages()
+        }
+        viewModelScope.launch {
+            callManager.callBannerError.collect { err ->
+                if (!err.isNullOrBlank()) {
+                    localFlagsFlow.update { it.copy(snackbarMessage = err) }
+                    callManager.consumeBannerError()
+                }
+            }
         }
     }
 
     val uiState: StateFlow<ChatRoomUiState> = combine(
         chatRepository.observeChat(chatId),
         chatRepository.observeMessages(chatId),
+        chatRepository.activeChatsFlow,
         inputTextFlow,
         replyToFlow,
         localFlagsFlow,
         chatRepository.socketState,
-        chatRepository.isNetworkAvailable
+        chatRepository.isNetworkAvailable,
+        voiceRecorder.state,
+        voiceAudioPlayer.state,
+        pendingAttachmentFlow,
+        groupSheetFlow
     ) { values ->
         val chat = values[0] as? ChatEntity
         @Suppress("UNCHECKED_CAST")
-        val messages = values[1] as List<MessageEntity>
-        val input = values[2] as String
-        val reply = values[3] as? MessageEntity
-        val flags = values[4] as RoomLocalFlags
-        val socket = values[5] as SocketState
-        val net = values[6] as Boolean
+        val rawMessages = values[1] as List<MessageEntity>
+        @Suppress("UNCHECKED_CAST")
+        val allChats = values[2] as List<ChatEntity>
+        val input = values[3] as String
+        val reply = values[4] as? MessageEntity
+        val flags = values[5] as RoomLocalFlags
+        val socket = values[6] as SocketState
+        val net = values[7] as Boolean
+        val recState = values[8] as VoiceRecordState
+        val playState = values[9] as VoicePlaybackState
+        val draft = values[10] as? PendingMediaDraft
+        val groupState = values[11] as GroupSheetState
+
+        val nowMs = System.currentTimeMillis()
+        val messages = rawMessages.filter { it.expiresAt == null || it.expiresAt > nowMs }
+
+        val searchQuery = flags.inChatSearchQuery.trim()
+        val searchHits = if (flags.showInChatSearch && searchQuery.length >= 2) {
+            messages.filter { it.body.contains(searchQuery, ignoreCase = true) }.map { it.id }
+        } else emptyList()
 
         ChatRoomUiState(
             chatId = chatId,
             chat = chat,
             messages = messages,
+            allChats = allChats,
             currentUserId = flags.currentUserId,
             inputText = input,
             replyTo = reply,
+            editingMessage = flags.editingMessage,
+            selectedActionMessage = flags.selectedActionMessage,
+            forwardingMessage = flags.forwardingMessage,
             highlightedMessageId = flags.highlightedMessageId,
             isLoadingOlder = flags.isLoadingOlder,
             hasMoreOlder = flags.hasMoreOlder,
             socketState = socket,
             isNetworkAvailable = net,
-            errorBanner = flags.errorBanner
+            errorBanner = flags.errorBanner,
+            voiceRecordState = recState,
+            voicePlaybackState = playState,
+            pendingAttachment = draft,
+            isPreparingMedia = flags.isPreparingMedia,
+            showInChatSearch = flags.showInChatSearch,
+            inChatSearchQuery = flags.inChatSearchQuery,
+            inChatSearchHitIds = searchHits,
+            activeSearchHitIndex = flags.activeSearchHitIndex.coerceIn(0, (searchHits.size - 1).coerceAtLeast(0)),
+            showDisappearingSheet = flags.showDisappearingSheet,
+            showScheduleSheet = flags.showScheduleSheet,
+            scheduledMessages = flags.scheduledMessages,
+            showGroupInfoSheet = groupState.showGroupInfoSheet,
+            groupDetail = groupState.groupDetail,
+            groupMemberSearchQuery = groupState.memberSearchQuery,
+            groupMemberSearchResults = groupState.memberSearchResults,
+            isGroupBusy = groupState.isBusy,
+            snackbarMessage = flags.snackbarMessage
         )
     }.stateIn(
         scope = viewModelScope,
@@ -156,7 +281,7 @@ class ChatRoomViewModel @Inject constructor(
     fun onInputChange(newText: String) {
         inputTextFlow.value = newText
 
-        if (newText.isNotBlank()) {
+        if (newText.isNotBlank() && localFlagsFlow.value.editingMessage == null) {
             chatRepository.sendTyping(chatId, "typing")
             typingIdleJob?.cancel()
             typingIdleJob = viewModelScope.launch {
@@ -168,10 +293,12 @@ class ChatRoomViewModel @Inject constructor(
             chatRepository.sendTyping(chatId, "idle")
         }
 
-        draftSaveJob?.cancel()
-        draftSaveJob = viewModelScope.launch {
-            delay(300)
-            chatRepository.saveDraft(chatId, newText)
+        if (localFlagsFlow.value.editingMessage == null) {
+            draftSaveJob?.cancel()
+            draftSaveJob = viewModelScope.launch {
+                delay(300)
+                chatRepository.saveDraft(chatId, newText)
+            }
         }
     }
 
@@ -180,12 +307,45 @@ class ChatRoomViewModel @Inject constructor(
     }
 
     fun setReplyTo(message: MessageEntity?) {
+        localFlagsFlow.update { it.copy(editingMessage = null) }
         replyToFlow.value = message
+    }
+
+    fun openMessageActions(message: MessageEntity) {
+        localFlagsFlow.update { it.copy(selectedActionMessage = message) }
+    }
+
+    fun dismissMessageActions() {
+        localFlagsFlow.update { it.copy(selectedActionMessage = null) }
+    }
+
+    fun startEditMessage(message: MessageEntity) {
+        localFlagsFlow.update { it.copy(selectedActionMessage = null, editingMessage = message) }
+        replyToFlow.value = null
+        inputTextFlow.value = message.body
+    }
+
+    fun cancelEditMessage() {
+        localFlagsFlow.update { it.copy(editingMessage = null) }
+        inputTextFlow.value = ""
     }
 
     fun sendMessage() {
         val text = inputTextFlow.value.trim()
         if (text.isEmpty()) return
+
+        val editing = localFlagsFlow.value.editingMessage
+        if (editing != null) {
+            inputTextFlow.value = ""
+            localFlagsFlow.update { it.copy(editingMessage = null) }
+            viewModelScope.launch {
+                when (val res = chatRepository.editMessage(editing.id, text)) {
+                    is ApiResult.Success -> localFlagsFlow.update { it.copy(snackbarMessage = "Pesan diperbarui") }
+                    is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                }
+            }
+            return
+        }
 
         val reply = replyToFlow.value
         inputTextFlow.value = ""
@@ -197,6 +357,537 @@ class ChatRoomViewModel @Inject constructor(
             chatRepository.sendTextMessage(chatId = chatId, text = text, replyTo = reply)
         }
     }
+
+    fun reactToMessage(messageId: String, emoji: String) {
+        localFlagsFlow.update { it.copy(selectedActionMessage = null) }
+        viewModelScope.launch {
+            when (val res = chatRepository.reactToMessage(messageId, emoji)) {
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                is ApiResult.Success -> Unit
+            }
+        }
+    }
+
+    fun togglePinMessage(message: MessageEntity) {
+        localFlagsFlow.update { it.copy(selectedActionMessage = null) }
+        viewModelScope.launch {
+            when (val res = chatRepository.togglePinMessage(chatId, message)) {
+                is ApiResult.Success -> localFlagsFlow.update {
+                    it.copy(snackbarMessage = if (!message.isPinned) "Pesan disematkan" else "Sematkan dilepas")
+                }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun toggleStarMessage(message: MessageEntity) {
+        localFlagsFlow.update { it.copy(selectedActionMessage = null) }
+        viewModelScope.launch {
+            when (val res = chatRepository.toggleStarMessage(message)) {
+                is ApiResult.Success -> localFlagsFlow.update {
+                    it.copy(snackbarMessage = if (res.data) "Ditambahkan ke Pesan Berbintang" else "Dihapus dari Pesan Berbintang")
+                }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun deleteMessage(message: MessageEntity, forEveryone: Boolean) {
+        localFlagsFlow.update { it.copy(selectedActionMessage = null) }
+        viewModelScope.launch {
+            when (val res = chatRepository.deleteMessage(message.id, forEveryone)) {
+                is ApiResult.Success -> localFlagsFlow.update { it.copy(snackbarMessage = "Pesan dihapus") }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun openForwardPicker(message: MessageEntity) {
+        localFlagsFlow.update { it.copy(selectedActionMessage = null, forwardingMessage = message) }
+    }
+
+    fun dismissForwardPicker() {
+        localFlagsFlow.update { it.copy(forwardingMessage = null) }
+    }
+
+    fun forwardMessageTo(targetChatIds: List<String>) {
+        val msg = localFlagsFlow.value.forwardingMessage ?: return
+        localFlagsFlow.update { it.copy(forwardingMessage = null) }
+        viewModelScope.launch {
+            when (val res = chatRepository.forwardMessage(msg.id, targetChatIds)) {
+                is ApiResult.Success -> localFlagsFlow.update {
+                    it.copy(snackbarMessage = "Pesan diteruskan ke ${targetChatIds.size} chat")
+                }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    // In-chat search
+    fun toggleInChatSearch(open: Boolean) {
+        localFlagsFlow.update {
+            it.copy(
+                showInChatSearch = open,
+                inChatSearchQuery = if (open) it.inChatSearchQuery else "",
+                activeSearchHitIndex = 0
+            )
+        }
+    }
+
+    fun onInChatSearchQueryChange(query: String) {
+        localFlagsFlow.update { it.copy(inChatSearchQuery = query, activeSearchHitIndex = 0) }
+    }
+
+    fun stepSearchHit(delta: Int): String? {
+        val hits = uiState.value.inChatSearchHitIds
+        if (hits.isEmpty()) return null
+        val next = (localFlagsFlow.value.activeSearchHitIndex + delta + hits.size) % hits.size
+        localFlagsFlow.update { it.copy(activeSearchHitIndex = next) }
+        return hits[next]
+    }
+
+    // Disappearing messages
+    fun setShowDisappearingSheet(open: Boolean) {
+        localFlagsFlow.update { it.copy(showDisappearingSheet = open) }
+    }
+
+    fun updateDisappearingSec(sec: Int) {
+        localFlagsFlow.update { it.copy(showDisappearingSheet = false) }
+        viewModelScope.launch {
+            when (val res = chatRepository.setDisappearingSec(chatId, sec)) {
+                is ApiResult.Success -> localFlagsFlow.update {
+                    it.copy(
+                        snackbarMessage = if (sec == 0) "Pesan sementara dimatikan"
+                        else "Pesan sementara diatur"
+                    )
+                }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    // Scheduled messages
+    fun setShowScheduleSheet(open: Boolean) {
+        localFlagsFlow.update { it.copy(showScheduleSheet = open) }
+        if (open) loadScheduledMessages()
+    }
+
+    fun loadScheduledMessages() {
+        viewModelScope.launch {
+            when (val res = chatRepository.getScheduledMessages(chatId)) {
+                is ApiResult.Success -> localFlagsFlow.update { it.copy(scheduledMessages = res.data) }
+                is ApiResult.Error -> Unit
+            }
+        }
+    }
+
+    fun scheduleCurrentOrCustomMessage(bodyText: String, sendAtMs: Long) {
+        val trimmed = bodyText.trim()
+        if (trimmed.isEmpty()) {
+            localFlagsFlow.update { it.copy(snackbarMessage = "Tulis isi pesan yang akan dijadwalkan.") }
+            return
+        }
+        viewModelScope.launch {
+            when (val res = chatRepository.scheduleMessage(chatId, trimmed, sendAtMs)) {
+                is ApiResult.Success -> {
+                    inputTextFlow.value = ""
+                    localFlagsFlow.update {
+                        it.copy(
+                            showScheduleSheet = false,
+                            scheduledMessages = it.scheduledMessages + res.data,
+                            snackbarMessage = "Pesan dijadwalkan"
+                        )
+                    }
+                }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun cancelScheduledMessage(id: String) {
+        viewModelScope.launch {
+            when (val res = chatRepository.cancelScheduledMessage(id)) {
+                is ApiResult.Success -> {
+                    localFlagsFlow.update {
+                        it.copy(
+                            scheduledMessages = it.scheduledMessages.filterNot { item -> item.id == id },
+                            snackbarMessage = "Jadwal pesan dibatalkan"
+                        )
+                    }
+                }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    // Group info management
+    fun openGroupInfo() {
+        groupSheetFlow.update { it.copy(showGroupInfoSheet = true, isBusy = true) }
+        refreshGroupDetail()
+    }
+
+    fun closeGroupInfo() {
+        groupSheetFlow.update {
+            it.copy(showGroupInfoSheet = false, memberSearchQuery = "", memberSearchResults = emptyList())
+        }
+    }
+
+    private fun refreshGroupDetail() {
+        viewModelScope.launch {
+            when (val res = groupStatusRepository.getGroupDetail(chatId)) {
+                is ApiResult.Success -> groupSheetFlow.update { it.copy(groupDetail = res.data, isBusy = false) }
+                is ApiResult.Error -> {
+                    groupSheetFlow.update { it.copy(isBusy = false) }
+                    localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun updateGroupTitle(newTitle: String) {
+        if (newTitle.trim().length < 2) return
+        viewModelScope.launch {
+            groupSheetFlow.update { it.copy(isBusy = true) }
+            when (val res = groupStatusRepository.updateGroupTitle(chatId, newTitle)) {
+                is ApiResult.Success -> {
+                    refreshGroupDetail()
+                    localFlagsFlow.update { it.copy(snackbarMessage = "Nama grup diperbarui") }
+                }
+                is ApiResult.Error -> {
+                    groupSheetFlow.update { it.copy(isBusy = false) }
+                    localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun updateGroupAvatar(uri: Uri) {
+        viewModelScope.launch {
+            groupSheetFlow.update { it.copy(isBusy = true) }
+            when (val res = groupStatusRepository.updateGroupAvatar(chatId, uri)) {
+                is ApiResult.Success -> {
+                    refreshGroupDetail()
+                    localFlagsFlow.update { it.copy(snackbarMessage = "Foto grup diperbarui") }
+                }
+                is ApiResult.Error -> {
+                    groupSheetFlow.update { it.copy(isBusy = false) }
+                    localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun onGroupMemberSearchQueryChange(query: String) {
+        groupSheetFlow.update { it.copy(memberSearchQuery = query) }
+        groupSearchJob?.cancel()
+        if (query.trim().isEmpty()) {
+            groupSheetFlow.update { it.copy(memberSearchResults = emptyList()) }
+            return
+        }
+        groupSearchJob = viewModelScope.launch {
+            delay(280)
+            when (val res = chatRepository.searchUsers(query)) {
+                is ApiResult.Success -> {
+                    val existingIds = groupSheetFlow.value.groupDetail?.members?.map { it.id }?.toSet().orEmpty()
+                    groupSheetFlow.update {
+                        it.copy(memberSearchResults = res.data.filterNot { u -> existingIds.contains(u.id) })
+                    }
+                }
+                is ApiResult.Error -> Unit
+            }
+        }
+    }
+
+    fun addGroupMember(userId: String) {
+        viewModelScope.launch {
+            groupSheetFlow.update { it.copy(isBusy = true) }
+            when (val res = groupStatusRepository.addGroupMembers(chatId, listOf(userId))) {
+                is ApiResult.Success -> {
+                    groupSheetFlow.update { it.copy(memberSearchQuery = "", memberSearchResults = emptyList()) }
+                    refreshGroupDetail()
+                    localFlagsFlow.update { it.copy(snackbarMessage = "Anggota ditambahkan") }
+                }
+                is ApiResult.Error -> {
+                    groupSheetFlow.update { it.copy(isBusy = false) }
+                    localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun toggleMemberRole(memberId: String, currentRole: String) {
+        val nextRole = if (currentRole == "admin") "member" else "admin"
+        viewModelScope.launch {
+            groupSheetFlow.update { it.copy(isBusy = true) }
+            when (val res = groupStatusRepository.updateMemberRole(chatId, memberId, nextRole)) {
+                is ApiResult.Success -> refreshGroupDetail()
+                is ApiResult.Error -> {
+                    groupSheetFlow.update { it.copy(isBusy = false) }
+                    localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun removeOrLeaveGroup(memberId: String, isSelf: Boolean, onLeftGroup: () -> Unit) {
+        viewModelScope.launch {
+            groupSheetFlow.update { it.copy(isBusy = true) }
+            when (val res = groupStatusRepository.removeOrLeaveGroup(chatId, memberId, isSelf)) {
+                is ApiResult.Success -> {
+                    if (isSelf) {
+                        closeGroupInfo()
+                        onLeftGroup()
+                    } else {
+                        refreshGroupDetail()
+                        localFlagsFlow.update { it.copy(snackbarMessage = "Anggota dikeluarkan") }
+                    }
+                }
+                is ApiResult.Error -> {
+                    groupSheetFlow.update { it.copy(isBusy = false) }
+                    localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    // Media & voice
+    fun onVisualMediaPicked(uri: Uri) {
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(isPreparingMedia = true) }
+            runCatching {
+                val mime = context.contentResolver.getType(uri).orEmpty()
+                if (mime.startsWith("video/")) {
+                    val prepared = mediaHelper.prepareVideo(uri)
+                    PendingMediaDraft(type = "video", prepared = prepared)
+                } else {
+                    val prepared = mediaHelper.prepareCompressedImage(uri)
+                    PendingMediaDraft(type = "image", prepared = prepared)
+                }
+            }.onSuccess { draft ->
+                pendingAttachmentFlow.value = draft
+                localFlagsFlow.update { it.copy(isPreparingMedia = false) }
+            }.onFailure { err ->
+                localFlagsFlow.update {
+                    it.copy(
+                        isPreparingMedia = false,
+                        snackbarMessage = err.message ?: "Gagal menyiapkan media."
+                    )
+                }
+            }
+        }
+    }
+
+    fun onDocumentPicked(uri: Uri) {
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(isPreparingMedia = true) }
+            runCatching {
+                val prepared = mediaHelper.prepareDocument(uri)
+                PendingMediaDraft(type = "file", prepared = prepared)
+            }.onSuccess { draft ->
+                pendingAttachmentFlow.value = draft
+                localFlagsFlow.update { it.copy(isPreparingMedia = false) }
+            }.onFailure { err ->
+                localFlagsFlow.update {
+                    it.copy(
+                        isPreparingMedia = false,
+                        snackbarMessage = err.message ?: "Gagal menyiapkan dokumen."
+                    )
+                }
+            }
+        }
+    }
+
+    fun onCameraCaptured(path: String, isVideo: Boolean) {
+        val file = File(path)
+        if (!file.exists()) return
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(isPreparingMedia = true) }
+            runCatching {
+                if (isVideo) {
+                    var durationMs = 0L
+                    val retriever = MediaMetadataRetriever()
+                    runCatching {
+                        retriever.setDataSource(file.absolutePath)
+                        durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                            ?.toLongOrNull() ?: 0L
+                    }
+                    runCatching { retriever.release() }
+                    PendingMediaDraft(
+                        type = "video",
+                        prepared = PreparedMedia(
+                            file = file,
+                            mime = "video/mp4",
+                            meta = MediaMeta(
+                                durationMs = durationMs,
+                                size = file.length(),
+                                mime = "video/mp4",
+                                fileName = file.name
+                            )
+                        )
+                    )
+                } else {
+                    val prepared = mediaHelper.prepareCompressedImage(Uri.fromFile(file))
+                    file.delete()
+                    PendingMediaDraft(type = "image", prepared = prepared)
+                }
+            }.onSuccess { draft ->
+                pendingAttachmentFlow.value = draft
+                localFlagsFlow.update { it.copy(isPreparingMedia = false) }
+            }.onFailure { err ->
+                localFlagsFlow.update {
+                    it.copy(
+                        isPreparingMedia = false,
+                        snackbarMessage = err.message ?: "Gagal memproses hasil kamera."
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateAttachmentCaption(caption: String) {
+        pendingAttachmentFlow.update { it?.copy(caption = caption.take(1000)) }
+    }
+
+    fun toggleAttachmentViewOnce() {
+        pendingAttachmentFlow.update {
+            if (it != null && (it.type == "image" || it.type == "video")) {
+                it.copy(viewOnce = !it.viewOnce)
+            } else it
+        }
+    }
+
+    fun cancelAttachment() {
+        pendingAttachmentFlow.value?.prepared?.file?.delete()
+        pendingAttachmentFlow.value = null
+    }
+
+    fun sendPendingAttachment() {
+        val draft = pendingAttachmentFlow.value ?: return
+        val reply = replyToFlow.value
+        pendingAttachmentFlow.value = null
+        replyToFlow.value = null
+
+        viewModelScope.launch {
+            chatRepository.sendMediaMessage(
+                chatId = chatId,
+                type = draft.type,
+                prepared = draft.prepared,
+                caption = draft.caption,
+                viewOnce = draft.viewOnce,
+                replyTo = reply
+            )
+        }
+    }
+
+    fun startVoiceRecording(locked: Boolean = false) {
+        if (voiceRecorder.start(locked)) {
+            chatRepository.sendTyping(chatId, "recording")
+        } else {
+            localFlagsFlow.update { it.copy(snackbarMessage = "Tidak dapat memulai perekam suara.") }
+        }
+    }
+
+    fun togglePauseVoiceRecording() {
+        voiceRecorder.togglePause()
+    }
+
+    fun cancelVoiceRecording() {
+        voiceRecorder.cancel()
+        chatRepository.sendTyping(chatId, "idle")
+    }
+
+    fun sendVoiceRecording() {
+        val note = voiceRecorder.stopAndFinalize()
+        chatRepository.sendTyping(chatId, "idle")
+        if (note == null) {
+            localFlagsFlow.update { it.copy(snackbarMessage = "Rekaman suara terlalu singkat.") }
+            return
+        }
+        val reply = replyToFlow.value
+        replyToFlow.value = null
+
+        viewModelScope.launch {
+            val prepared = PreparedMedia(
+                file = note.file,
+                mime = "audio/mp4",
+                meta = MediaMeta(
+                    durationMs = note.durationMs,
+                    size = note.file.length(),
+                    mime = "audio/mp4",
+                    fileName = note.file.name,
+                    waveform = note.waveform
+                )
+            )
+            chatRepository.sendMediaMessage(
+                chatId = chatId,
+                type = "audio",
+                prepared = prepared,
+                caption = "",
+                viewOnce = false,
+                replyTo = reply
+            )
+        }
+    }
+
+    fun togglePlayVoiceNote(message: MessageEntity) {
+        val meta = parseMediaMeta(message.mediaMetaJson)
+        voiceAudioPlayer.togglePlay(
+            messageId = message.id,
+            localPath = message.localMediaPath,
+            mediaKey = message.mediaKey,
+            fallbackDurationMs = meta?.durationMs ?: 0L
+        )
+    }
+
+    fun seekVoiceNote(messageId: String, fraction: Float) {
+        voiceAudioPlayer.seekToFraction(messageId, fraction)
+    }
+
+    fun cycleVoiceSpeed() {
+        voiceAudioPlayer.cycleSpeed()
+    }
+
+    fun openDocumentMessage(message: MessageEntity) {
+        val meta = parseMediaMeta(message.mediaMetaJson)
+        val mime = meta?.mime ?: "application/octet-stream"
+        val local = message.localMediaPath?.let { File(it) }?.takeIf { it.exists() }
+        if (local != null) {
+            mediaHelper.openLocalFile(local, mime)
+            return
+        }
+        val key = message.mediaKey ?: return
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(snackbarMessage = "Mengunduh dokumen...") }
+            val downloaded = mediaHelper.downloadMediaToCache(key, meta?.fileName)
+            if (downloaded != null) {
+                mediaHelper.openLocalFile(downloaded, mime)
+            } else {
+                localFlagsFlow.update { it.copy(snackbarMessage = "Gagal mengunduh dokumen.") }
+            }
+        }
+    }
+
+    fun setWallpaperFromUri(uri: Uri) {
+        viewModelScope.launch {
+            when (val res = chatRepository.setChatWallpaperFromUri(chatId, uri)) {
+                is ApiResult.Success -> localFlagsFlow.update { it.copy(snackbarMessage = "Wallpaper chat diperbarui") }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun setWallpaperPreset(presetKey: String?) {
+        viewModelScope.launch {
+            when (val res = chatRepository.setChatWallpaperPreset(chatId, presetKey)) {
+                is ApiResult.Success -> localFlagsFlow.update { it.copy(snackbarMessage = "Wallpaper chat diperbarui") }
+                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            }
+        }
+    }
+
+    fun parseMediaMeta(raw: String?): MediaMeta? = chatRepository.parseMediaMeta(raw)
+
+    fun parseReactions(raw: String?): List<ReactionSummaryDto> = chatRepository.parseReactions(raw)
 
     fun retryMessage(messageId: String) {
         viewModelScope.launch {
@@ -212,14 +903,53 @@ class ChatRoomViewModel @Inject constructor(
         }
     }
 
+    fun startPeerCall(isVideo: Boolean) {
+        val chat = uiState.value.chat ?: return
+        val peerId = chat.peerUserId ?: return
+        callManager.startOutgoingCall(
+            peerId = peerId,
+            peerName = chat.peerDisplayName ?: chat.title,
+            peerUsername = chat.peerUsername.orEmpty(),
+            peerAvatarKey = chat.peerAvatarKey,
+            chatId = chat.id,
+            isVideo = isVideo
+        )
+    }
+
+    fun blockPeerUser(onBlocked: () -> Unit) {
+        val peerId = uiState.value.chat?.peerUserId ?: return
+        viewModelScope.launch {
+            when (val res = authRepository.blockUser(peerId)) {
+                is ApiResult.Success -> {
+                    localFlagsFlow.update { it.copy(snackbarMessage = "Pengguna diblokir") }
+                    onBlocked()
+                }
+                is ApiResult.Error -> {
+                    localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun showInfoMessage(message: String) {
+        localFlagsFlow.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun consumeSnackbar() {
+        localFlagsFlow.update { it.copy(snackbarMessage = null) }
+    }
+
     fun onResumeRoom() {
         viewModelScope.launch {
+            chatRepository.purgeExpiredLocalMessages()
             chatRepository.setOpenChat(chatId)
             syncInitial()
+            loadScheduledMessages()
         }
     }
 
     fun onPauseRoom() {
+        voiceRecorder.cancel()
         chatRepository.closeChatRoom(chatId, inputTextFlow.value)
     }
 
@@ -227,5 +957,7 @@ class ChatRoomViewModel @Inject constructor(
         super.onCleared()
         typingIdleJob?.cancel()
         draftSaveJob?.cancel()
+        groupSearchJob?.cancel()
+        voiceAudioPlayer.stopAll()
     }
 }

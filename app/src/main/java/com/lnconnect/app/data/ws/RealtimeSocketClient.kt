@@ -5,7 +5,10 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import com.lnconnect.app.data.api.CallRecordDto
+import com.lnconnect.app.data.api.CallSignalPayloadDto
 import com.lnconnect.app.data.api.MessageDto
+import com.lnconnect.app.data.api.ReactionSummaryDto
 import com.lnconnect.app.data.local.CryptoTokenStore
 import com.lnconnect.app.data.local.PreferencesStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -26,6 +29,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -65,6 +69,55 @@ sealed interface WsEvent {
         val userId: String,
         val online: Boolean,
         val lastSeen: Long
+    ) : WsEvent
+    data class ViewOnceOpened(
+        val chatId: String,
+        val messageId: String
+    ) : WsEvent
+    data class MessageEdited(
+        val chatId: String,
+        val messageId: String,
+        val body: String,
+        val editedAt: Long
+    ) : WsEvent
+    data class MessageDeleted(
+        val chatId: String,
+        val messageId: String,
+        val deletedAt: Long
+    ) : WsEvent
+    data class MessageReaction(
+        val chatId: String,
+        val messageId: String,
+        val reactions: List<ReactionSummaryDto>
+    ) : WsEvent
+    data class ChatPinUpdated(
+        val chatId: String,
+        val messageId: String?,
+        val body: String?
+    ) : WsEvent
+    data class ChatDisappearingUpdated(
+        val chatId: String,
+        val disappearingSec: Int
+    ) : WsEvent
+    data class ChatUpdated(
+        val chatId: String
+    ) : WsEvent
+    data class CallIncoming(
+        val call: CallRecordDto
+    ) : WsEvent
+    data class CallAccepted(
+        val callId: String,
+        val answeredAt: Long
+    ) : WsEvent
+    data class CallEnded(
+        val callId: String,
+        val reason: String,
+        val endedAt: Long
+    ) : WsEvent
+    data class CallSignal(
+        val callId: String,
+        val fromUserId: String,
+        val signal: CallSignalPayloadDto
     ) : WsEvent
 }
 
@@ -174,6 +227,31 @@ class RealtimeSocketClient @Inject constructor(
         ws.send(payload)
     }
 
+    fun sendCallSignal(
+        callId: String,
+        signalType: String,
+        sdp: String? = null,
+        candidate: String? = null,
+        sdpMid: String? = null,
+        sdpMlineIndex: Int? = null,
+        audioMuted: Boolean? = null,
+        videoEnabled: Boolean? = null
+    ): Boolean {
+        val ws = activeSocket ?: return false
+        val payload = buildJsonObject {
+            put("type", "call.signal")
+            put("call_id", callId)
+            put("signal_type", signalType)
+            if (sdp != null) put("sdp", sdp)
+            if (candidate != null) put("candidate", candidate)
+            if (sdpMid != null) put("sdp_mid", sdpMid)
+            if (sdpMlineIndex != null) put("sdp_mline_index", sdpMlineIndex)
+            if (audioMuted != null) put("audio_muted", audioMuted)
+            if (videoEnabled != null) put("video_enabled", videoEnabled)
+        }.toString()
+        return ws.send(payload)
+    }
+
     private fun restartConnectLoop() {
         connectLoopJob?.cancel()
         connectLoopJob = scope.launch {
@@ -238,7 +316,6 @@ class RealtimeSocketClient @Inject constructor(
                 })
                 activeSocket = socket
 
-                // Wait until disconnected or stopped
                 while (shouldRun && activeSocket === socket && isActive) {
                     delay(1_000)
                 }
@@ -302,6 +379,70 @@ class RealtimeSocketClient @Inject constructor(
                     val online = obj["online"]?.jsonPrimitive?.booleanOrNull ?: false
                     val lastSeen = obj["last_seen"]?.jsonPrimitive?.longOrNull ?: 0L
                     _events.tryEmit(WsEvent.PresenceUpdate(userId, online, lastSeen))
+                }
+                "message.view_once_opened" -> {
+                    val chatId = obj["chat_id"]?.jsonPrimitive?.content ?: return
+                    val messageId = obj["message_id"]?.jsonPrimitive?.content ?: return
+                    _events.tryEmit(WsEvent.ViewOnceOpened(chatId, messageId))
+                }
+                "message.edited" -> {
+                    val chatId = obj["chat_id"]?.jsonPrimitive?.content ?: return
+                    val messageId = obj["message_id"]?.jsonPrimitive?.content ?: return
+                    val body = obj["body"]?.jsonPrimitive?.content ?: return
+                    val editedAt = obj["edited_at"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+                    _events.tryEmit(WsEvent.MessageEdited(chatId, messageId, body, editedAt))
+                }
+                "message.deleted" -> {
+                    val chatId = obj["chat_id"]?.jsonPrimitive?.content ?: return
+                    val messageId = obj["message_id"]?.jsonPrimitive?.content ?: return
+                    val deletedAt = obj["deleted_at"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+                    _events.tryEmit(WsEvent.MessageDeleted(chatId, messageId, deletedAt))
+                }
+                "message.reaction" -> {
+                    val chatId = obj["chat_id"]?.jsonPrimitive?.content ?: return
+                    val messageId = obj["message_id"]?.jsonPrimitive?.content ?: return
+                    val arr = obj["reactions"]?.jsonArray ?: return
+                    val list = arr.mapNotNull { el ->
+                        runCatching { json.decodeFromJsonElement<ReactionSummaryDto>(el) }.getOrNull()
+                    }
+                    _events.tryEmit(WsEvent.MessageReaction(chatId, messageId, list))
+                }
+                "chat.pin" -> {
+                    val chatId = obj["chat_id"]?.jsonPrimitive?.content ?: return
+                    val messageId = obj["message_id"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                    val body = obj["body"]?.jsonPrimitive?.content?.takeIf { it != "null" }
+                    _events.tryEmit(WsEvent.ChatPinUpdated(chatId, messageId, body))
+                }
+                "chat.disappearing" -> {
+                    val chatId = obj["chat_id"]?.jsonPrimitive?.content ?: return
+                    val sec = obj["disappearing_sec"]?.jsonPrimitive?.intOrNull ?: 0
+                    _events.tryEmit(WsEvent.ChatDisappearingUpdated(chatId, sec))
+                }
+                "chat.updated" -> {
+                    val chatId = obj["chat_id"]?.jsonPrimitive?.content ?: return
+                    _events.tryEmit(WsEvent.ChatUpdated(chatId))
+                }
+                "call.incoming" -> {
+                    val callEl = obj["call"] ?: return
+                    val dto = json.decodeFromJsonElement<CallRecordDto>(callEl)
+                    _events.tryEmit(WsEvent.CallIncoming(dto))
+                }
+                "call.accepted" -> {
+                    val callId = obj["call_id"]?.jsonPrimitive?.content ?: return
+                    val answeredAt = obj["answered_at"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+                    _events.tryEmit(WsEvent.CallAccepted(callId, answeredAt))
+                }
+                "call.ended" -> {
+                    val callId = obj["call_id"]?.jsonPrimitive?.content ?: return
+                    val reason = obj["reason"]?.jsonPrimitive?.content ?: "ended"
+                    val endedAt = obj["ended_at"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+                    _events.tryEmit(WsEvent.CallEnded(callId, reason, endedAt))
+                }
+                "call.signal" -> {
+                    val callId = obj["call_id"]?.jsonPrimitive?.content ?: return
+                    val fromUserId = obj["from_user_id"]?.jsonPrimitive?.content ?: ""
+                    val payload = json.decodeFromJsonElement<CallSignalPayloadDto>(obj)
+                    _events.tryEmit(WsEvent.CallSignal(callId, fromUserId, payload))
                 }
             }
         }

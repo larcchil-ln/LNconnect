@@ -1,6 +1,7 @@
 package com.lnconnect.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -10,8 +11,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -91,13 +94,13 @@ fun GlassCard(
         modifier = modifier
             .border(
                 width = 1.dp,
-                brush = colors.glassBorderBrush,
+                brush = colors.glassHighlightBrush,
                 shape = shape
             ),
         shape = shape,
         color = colors.glassBackground,
-        tonalElevation = 6.dp,
-        shadowElevation = if (colors.isDark) 18.dp else 8.dp
+        tonalElevation = 4.dp,
+        shadowElevation = if (colors.isDark) 14.dp else 6.dp
     ) {
         Box(modifier = Modifier.padding(contentPadding), content = content)
     }
@@ -321,20 +324,26 @@ fun LNTextField(
             )
         }
 
-        if (!errorMessage.isNullOrBlank()) {
-            Text(
-                text = errorMessage,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.danger,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp)
-            )
-        } else if (!supportingText.isNullOrBlank()) {
-            Text(
-                text = supportingText,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textMuted,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp)
-            )
+        AnimatedVisibility(
+            visible = !errorMessage.isNullOrBlank() || !supportingText.isNullOrBlank(),
+            enter = fadeIn(AppMotion.standardTween(160)) + expandVertically(),
+            exit = fadeOut(AppMotion.standardTween(140)) + shrinkVertically()
+        ) {
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.danger,
+                    modifier = Modifier.padding(start = 12.dp, top = 4.dp)
+                )
+            } else if (!supportingText.isNullOrBlank()) {
+                Text(
+                    text = supportingText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(start = 12.dp, top = 4.dp)
+                )
+            }
         }
     }
 }
@@ -452,6 +461,9 @@ fun PillSnackbarHost(
 fun ChatBubbleContainer(
     isOutgoing: Boolean,
     modifier: Modifier = Modifier,
+    showTail: Boolean = true,
+    isGroupedTop: Boolean = false,
+    isGroupedBottom: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = LNTheme.colors
@@ -460,47 +472,71 @@ fun ChatBubbleContainer(
     } else {
         Brush.linearGradient(listOf(colors.incomingBubble, colors.incomingBubble))
     }
+    val borderStrokeColor = if (isOutgoing) Color.White.copy(alpha = 0.14f) else colors.outlineStrong.copy(alpha = 0.55f)
 
     Box(
         modifier = modifier
             .drawWithContent {
                 val r = 18.dp.toPx()
+                val tightR = 7.dp.toPx()
                 val tailW = 8.dp.toPx()
                 val w = size.width
                 val h = size.height
+
+                val topInR = if (isGroupedTop) tightR else r
+                val bottomInR = if (isGroupedBottom && !showTail) tightR else r
+
                 val path = Path().apply {
                     if (isOutgoing) {
+                        val bodyRight = w - tailW
                         moveTo(r, 0f)
-                        lineTo(w - r - tailW, 0f)
-                        quadraticTo(w - tailW, 0f, w - tailW, r)
-                        lineTo(w - tailW, h - 10.dp.toPx())
-                        quadraticTo(w - tailW, h, w, h)
-                        lineTo(r, h)
+                        lineTo(bodyRight - topInR, 0f)
+                        quadraticTo(bodyRight, 0f, bodyRight, topInR)
+                        if (showTail) {
+                            lineTo(bodyRight, h - 10.dp.toPx())
+                            quadraticTo(bodyRight, h, w, h)
+                            lineTo(r, h)
+                        } else {
+                            lineTo(bodyRight, h - bottomInR)
+                            quadraticTo(bodyRight, h, bodyRight - bottomInR, h)
+                            lineTo(r, h)
+                        }
                         quadraticTo(0f, h, 0f, h - r)
                         lineTo(0f, r)
                         quadraticTo(0f, 0f, r, 0f)
                         close()
                     } else {
-                        moveTo(tailW + r, 0f)
+                        val bodyLeft = tailW
+                        moveTo(bodyLeft + topInR, 0f)
                         lineTo(w - r, 0f)
                         quadraticTo(w, 0f, w, r)
                         lineTo(w, h - r)
                         quadraticTo(w, h, w - r, h)
-                        lineTo(0f, h)
-                        quadraticTo(tailW, h, tailW, h - 10.dp.toPx())
-                        lineTo(tailW, r)
-                        quadraticTo(tailW, 0f, tailW + r, 0f)
+                        if (showTail) {
+                            lineTo(0f, h)
+                            quadraticTo(bodyLeft, h, bodyLeft, h - 10.dp.toPx())
+                        } else {
+                            lineTo(bodyLeft + bottomInR, h)
+                            quadraticTo(bodyLeft, h, bodyLeft, h - bottomInR)
+                        }
+                        lineTo(bodyLeft, topInR)
+                        quadraticTo(bodyLeft, 0f, bodyLeft + topInR, 0f)
                         close()
                     }
                 }
                 drawPath(path = path, brush = brush)
+                drawPath(
+                    path = path,
+                    color = borderStrokeColor,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx())
+                )
                 drawContent()
             }
             .padding(
                 start = if (isOutgoing) 14.dp else 20.dp,
                 end = if (isOutgoing) 20.dp else 14.dp,
-                top = 10.dp,
-                bottom = 10.dp
+                top = 9.dp,
+                bottom = 9.dp
             ),
         content = content
     )

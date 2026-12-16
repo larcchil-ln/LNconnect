@@ -1,18 +1,33 @@
 package com.lnconnect.app
 
+import android.app.PictureInPictureParams
+import android.content.Intent
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lnconnect.app.call.CallForegroundService
+import com.lnconnect.app.call.CallManager
+import com.lnconnect.app.call.CallPhase
 import com.lnconnect.app.data.local.PreferencesStore
 import com.lnconnect.app.data.local.UserPreferences
+import com.lnconnect.app.push.PushNotificationHelper
 import com.lnconnect.app.ui.navigation.LNConnectNavHost
+import com.lnconnect.app.ui.screens.call.CallOverlay
 import com.lnconnect.app.ui.theme.LNConnectTheme
 import com.lnconnect.app.ui.theme.ThemeMode
 import dagger.hilt.android.AndroidEntryPoint
@@ -24,9 +39,17 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var preferencesStore: PreferencesStore
 
+    @Inject
+    lateinit var callManager: CallManager
+
+    private var pendingAutoAnswer by mutableStateOf(false)
+    private var pendingOpenChatId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        handleCallIntent(intent)
+        handleNotificationIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -37,31 +60,100 @@ class MainActivity : ComponentActivity() {
             val prefs by preferencesStore.preferencesFlow.collectAsStateWithLifecycle(
                 initialValue = UserPreferences()
             )
+            val activeCall by callManager.activeCall.collectAsStateWithLifecycle()
+
+            LaunchedEffect(activeCall?.phase) {
+                val showOverLock = activeCall?.phase == CallPhase.RINGING_INCOMING
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    setShowWhenLocked(showOverLock)
+                    setTurnScreenOn(showOverLock)
+                }
+            }
+
             val isDark = when (prefs.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false
             }
 
-            enableEdgeToEdge(
-                statusBarStyle = if (isDark) {
-                    SystemBarStyle.dark(Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                },
-                navigationBarStyle = if (isDark) {
-                    SystemBarStyle.dark(Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                }
-            )
+            LaunchedEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                )
+            }
 
             LNConnectTheme(
                 themeMode = prefs.themeMode,
                 accentPreset = prefs.accentPreset,
                 dynamicColor = prefs.dynamicColor
             ) {
-                LNConnectNavHost()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LNConnectNavHost(
+                        pendingOpenChatId = pendingOpenChatId,
+                        onConsumeOpenChatId = { pendingOpenChatId = null }
+                    )
+                    CallOverlay(
+                        callManager = callManager,
+                        pendingAutoAnswer = pendingAutoAnswer,
+                        onConsumeAutoAnswer = { pendingAutoAnswer = false },
+                        onEnterSystemPip = { enterVideoPipIfSupported() }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleCallIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val active = callManager.activeCall.value
+        if (active != null && active.kind == "video" &&
+            (active.phase == CallPhase.CONNECTED || active.phase == CallPhase.CONNECTING)
+        ) {
+            enterVideoPipIfSupported()
+        }
+    }
+
+    private fun handleCallIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(CallForegroundService.EXTRA_CALL_ACTION) ?: return
+        if (action == "answer") {
+            pendingAutoAnswer = true
+        }
+        intent.removeExtra(CallForegroundService.EXTRA_CALL_ACTION)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val chatId = intent?.getStringExtra(PushNotificationHelper.EXTRA_OPEN_CHAT_ID) ?: return
+        if (chatId.isNotBlank()) {
+            pendingOpenChatId = chatId
+        }
+        intent.removeExtra(PushNotificationHelper.EXTRA_OPEN_CHAT_ID)
+    }
+
+    private fun enterVideoPipIfSupported() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val builder = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(9, 16))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(true)
+            }
+            runCatching {
+                enterPictureInPictureMode(builder.build())
             }
         }
     }

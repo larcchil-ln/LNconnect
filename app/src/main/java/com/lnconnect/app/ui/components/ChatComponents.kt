@@ -1,11 +1,19 @@
 package com.lnconnect.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,10 +37,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.lnconnect.app.data.db.MessageDeliveryStatus
+import com.lnconnect.app.data.media.MediaHelper
+import com.lnconnect.app.ui.theme.AppMotion
 import com.lnconnect.app.ui.theme.LNTheme
 import com.lnconnect.app.ui.theme.rememberReducedMotion
 import java.time.Instant
@@ -56,11 +70,13 @@ private val AvatarPalettes = listOf(
 fun UserAvatar(
     name: String,
     modifier: Modifier = Modifier,
+    avatarKey: String? = null,
     size: Dp = 48.dp,
     isOnline: Boolean = false,
     showOnlineDot: Boolean = true
 ) {
     val colors = LNTheme.colors
+    val context = LocalContext.current
     val palette = AvatarPalettes[abs(name.hashCode()) % AvatarPalettes.size]
     val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
 
@@ -69,7 +85,8 @@ fun UserAvatar(
             modifier = Modifier
                 .matchParentSize()
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(palette.first, palette.second))),
+                .background(Brush.linearGradient(listOf(palette.first, palette.second)))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -78,12 +95,27 @@ fun UserAvatar(
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
+            if (!avatarKey.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(MediaHelper.buildMediaRequestUrl(avatarKey))
+                        .crossfade(220)
+                        .build(),
+                    contentDescription = "Foto profil $name",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
         }
 
-        if (showOnlineDot && isOnline) {
+        AnimatedVisibility(
+            visible = showOnlineDot && isOnline,
+            enter = scaleIn(AppMotion.snappySpring()) + fadeIn(tween(150)),
+            exit = scaleOut(AppMotion.snappySpring()) + fadeOut(tween(120)),
+            modifier = Modifier.align(Alignment.BottomEnd)
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
                     .size((size.value * 0.28f).dp.coerceIn(10.dp, 15.dp))
                     .clip(CircleShape)
                     .background(colors.online)
@@ -103,40 +135,42 @@ fun MessageStatusTick(
     val status = runCatching { MessageDeliveryStatus.valueOf(statusName) }
         .getOrDefault(MessageDeliveryStatus.SENT)
 
-    val (icon, tint, desc) = when (status) {
-        MessageDeliveryStatus.SENDING -> Triple(
-            Icons.Rounded.Schedule,
-            if (onOutgoingBubble) Color.White.copy(alpha = 0.78f) else colors.textMuted,
-            "Mengirim"
-        )
-        MessageDeliveryStatus.SENT -> Triple(
-            Icons.Rounded.Check,
-            if (onOutgoingBubble) Color.White.copy(alpha = 0.85f) else colors.textSecondary,
-            "Terkirim"
-        )
-        MessageDeliveryStatus.DELIVERED -> Triple(
-            Icons.Rounded.DoneAll,
-            if (onOutgoingBubble) Color.White.copy(alpha = 0.88f) else colors.textSecondary,
-            "Diterima"
-        )
-        MessageDeliveryStatus.READ -> Triple(
-            Icons.Rounded.DoneAll,
-            if (onOutgoingBubble) Color(0xFF9DF7FF) else colors.primaryEnd,
-            "Dibaca"
-        )
-        MessageDeliveryStatus.FAILED -> Triple(
-            Icons.Rounded.ErrorOutline,
-            colors.danger,
-            "Gagal mengirim"
+    val targetTint = when (status) {
+        MessageDeliveryStatus.SENDING -> if (onOutgoingBubble) Color.White.copy(alpha = 0.78f) else colors.textMuted
+        MessageDeliveryStatus.SENT -> if (onOutgoingBubble) Color.White.copy(alpha = 0.85f) else colors.textSecondary
+        MessageDeliveryStatus.DELIVERED -> if (onOutgoingBubble) Color.White.copy(alpha = 0.88f) else colors.textSecondary
+        MessageDeliveryStatus.READ -> if (onOutgoingBubble) Color(0xFF9DF7FF) else colors.primaryEnd
+        MessageDeliveryStatus.FAILED -> colors.danger
+    }
+    val tint by animateColorAsState(
+        targetValue = targetTint,
+        animationSpec = tween(220),
+        label = "tick_tint"
+    )
+
+    AnimatedContent(
+        targetState = status,
+        transitionSpec = {
+            (fadeIn(tween(160)) + scaleIn(initialScale = 0.75f, animationSpec = tween(180)))
+                .togetherWith(fadeOut(tween(120)))
+        },
+        label = "status_tick_anim"
+    ) { targetStatus ->
+        val (icon, desc) = when (targetStatus) {
+            MessageDeliveryStatus.SENDING -> Icons.Rounded.Schedule to "Mengirim"
+            MessageDeliveryStatus.SENT -> Icons.Rounded.Check to "Terkirim"
+            MessageDeliveryStatus.DELIVERED -> Icons.Rounded.DoneAll to "Diterima"
+            MessageDeliveryStatus.READ -> Icons.Rounded.DoneAll to "Dibaca"
+            MessageDeliveryStatus.FAILED -> Icons.Rounded.ErrorOutline to "Gagal mengirim"
+        }
+
+        Icon(
+            imageVector = icon,
+            contentDescription = desc,
+            tint = tint,
+            modifier = modifier.size(15.dp)
         )
     }
-
-    Icon(
-        imageVector = icon,
-        contentDescription = desc,
-        tint = tint,
-        modifier = modifier.size(15.dp)
-    )
 }
 
 @Composable

@@ -4,11 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lnconnect.app.data.api.PeerUserDto
 import com.lnconnect.app.data.api.SearchMessageHitDto
+import com.lnconnect.app.data.api.StarredMessageDto
 import com.lnconnect.app.data.db.ChatEntity
 import com.lnconnect.app.data.db.LocalSearchHit
 import com.lnconnect.app.data.local.CryptoTokenStore
 import com.lnconnect.app.data.repo.ApiResult
 import com.lnconnect.app.data.repo.ChatRepository
+import com.lnconnect.app.data.repo.GroupStatusRepository
 import com.lnconnect.app.data.ws.SocketState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -45,15 +47,20 @@ data class ChatListUiState(
     val currentUserId: String = "",
     val snackbarMessage: String? = null,
     val showNewChatSheet: Boolean = false,
+    val showCreateGroupSheet: Boolean = false,
     val newChatQuery: String = "",
     val newChatResults: List<PeerUserDto> = emptyList(),
     val newChatSearching: Boolean = false,
-    val newChatError: String? = null
+    val newChatError: String? = null,
+    val showStarredSheet: Boolean = false,
+    val starredMessages: List<StarredMessageDto> = emptyList(),
+    val isLoadingStars: Boolean = false
 )
 
 @HiltViewModel
 class ChatListViewModel @Inject constructor(
     private val chatRepository: ChatRepository,
+    private val groupStatusRepository: GroupStatusRepository,
     private val tokenStore: CryptoTokenStore
 ) : ViewModel() {
 
@@ -71,10 +78,14 @@ class ChatListViewModel @Inject constructor(
         val currentUserId: String = "",
         val snackbarMessage: String? = null,
         val showNewChatSheet: Boolean = false,
+        val showCreateGroupSheet: Boolean = false,
         val newChatQuery: String = "",
         val newChatResults: List<PeerUserDto> = emptyList(),
         val newChatSearching: Boolean = false,
-        val newChatError: String? = null
+        val newChatError: String? = null,
+        val showStarredSheet: Boolean = false,
+        val starredMessages: List<StarredMessageDto> = emptyList(),
+        val isLoadingStars: Boolean = false
     )
 
     init {
@@ -143,10 +154,14 @@ class ChatListViewModel @Inject constructor(
             currentUserId = extra.currentUserId,
             snackbarMessage = extra.snackbarMessage,
             showNewChatSheet = extra.showNewChatSheet,
+            showCreateGroupSheet = extra.showCreateGroupSheet,
             newChatQuery = extra.newChatQuery,
             newChatResults = extra.newChatResults,
             newChatSearching = extra.newChatSearching,
-            newChatError = extra.newChatError
+            newChatError = extra.newChatError,
+            showStarredSheet = extra.showStarredSheet,
+            starredMessages = extra.starredMessages,
+            isLoadingStars = extra.isLoadingStars
         )
     }.stateIn(
         scope = viewModelScope,
@@ -217,15 +232,6 @@ class ChatListViewModel @Inject constructor(
         selectedIdsFlow.value = emptySet()
     }
 
-    fun togglePin(chat: ChatEntity) {
-        viewModelScope.launch {
-            when (val res = chatRepository.togglePin(chat.id, !chat.pinned)) {
-                is ApiResult.Error -> showMessage(res.message)
-                is ApiResult.Success -> showMessage(if (!chat.pinned) "Chat disematkan" else "Sematkan dilepas")
-            }
-        }
-    }
-
     fun toggleArchive(chat: ChatEntity) {
         viewModelScope.launch {
             chatRepository.toggleArchive(chat.id, !chat.archived)
@@ -237,13 +243,6 @@ class ChatListViewModel @Inject constructor(
         viewModelScope.launch {
             chatRepository.toggleMute(chat.id, !chat.muted)
             showMessage(if (!chat.muted) "Notifikasi dibisukan" else "Notifikasi diaktifkan")
-        }
-    }
-
-    fun deleteChat(chat: ChatEntity) {
-        viewModelScope.launch {
-            chatRepository.deleteChat(chat.id)
-            showMessage("Chat dihapus")
         }
     }
 
@@ -299,6 +298,34 @@ class ChatListViewModel @Inject constructor(
         }
     }
 
+    fun openCreateGroupSheet(open: Boolean) {
+        extraStateFlow.update {
+            it.copy(
+                showNewChatSheet = false,
+                showCreateGroupSheet = open,
+                newChatQuery = if (open) it.newChatQuery else "",
+                newChatResults = if (open) it.newChatResults else emptyList(),
+                newChatError = null
+            )
+        }
+    }
+
+    fun openStarredSheet(open: Boolean) {
+        extraStateFlow.update { it.copy(showStarredSheet = open, isLoadingStars = open) }
+        if (open) {
+            viewModelScope.launch {
+                when (val res = chatRepository.getStarredMessages()) {
+                    is ApiResult.Success -> extraStateFlow.update {
+                        it.copy(starredMessages = res.data, isLoadingStars = false)
+                    }
+                    is ApiResult.Error -> extraStateFlow.update {
+                        it.copy(isLoadingStars = false, snackbarMessage = res.message)
+                    }
+                }
+            }
+        }
+    }
+
     fun onNewChatQueryChange(q: String) {
         extraStateFlow.update { it.copy(newChatQuery = q, newChatError = null) }
         userSearchJob?.cancel()
@@ -325,6 +352,20 @@ class ChatListViewModel @Inject constructor(
             when (val res = chatRepository.startDmChat(peer.id)) {
                 is ApiResult.Success -> {
                     openNewChatSheet(false)
+                    onOpenChat(res.data.id)
+                }
+                is ApiResult.Error -> {
+                    extraStateFlow.update { it.copy(newChatError = res.message) }
+                }
+            }
+        }
+    }
+
+    fun createGroup(title: String, memberIds: List<String>, onOpenChat: (String) -> Unit) {
+        viewModelScope.launch {
+            when (val res = groupStatusRepository.createGroup(title, memberIds)) {
+                is ApiResult.Success -> {
+                    openCreateGroupSheet(false)
                     onOpenChat(res.data.id)
                 }
                 is ApiResult.Error -> {

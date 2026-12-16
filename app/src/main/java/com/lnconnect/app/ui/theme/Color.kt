@@ -74,6 +74,15 @@ data class AppColors(
 
     val glassBorderBrush: Brush
         get() = Brush.linearGradient(listOf(glassBorderStart, glassBorderEnd))
+
+    val glassHighlightBrush: Brush
+        get() = Brush.verticalGradient(
+            listOf(
+                if (isDark) Color(0x2EFFFFFF) else Color(0x99FFFFFF),
+                glassBorderStart.copy(alpha = if (isDark) 0.22f else 0.16f),
+                glassBorderEnd.copy(alpha = if (isDark) 0.14f else 0.10f)
+            )
+        )
 }
 
 val DarkBaseColors = AppColors(

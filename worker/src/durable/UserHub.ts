@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { parsePrivacyJson } from "../lib/privacy";
 import { pushToUserHub } from "../lib/realtime";
 import type { Env } from "../types";
 
@@ -102,6 +103,30 @@ export class UserHub extends DurableObject<Env> {
         activity
       };
       await Promise.all((peers.results ?? []).map((p) => pushToUserHub(this.env, p.user_id, event)));
+      return;
+    }
+
+    if (type === "call.signal" && typeof parsed.call_id === "string") {
+      const callId = parsed.call_id;
+      const callRow = await this.env.DB.prepare(
+        "SELECT caller_id, callee_id, state FROM calls WHERE id = ?"
+      )
+        .bind(callId)
+        .first<{ caller_id: string; callee_id: string | null; state: string }>();
+
+      if (!callRow || (callRow.caller_id !== userId && callRow.callee_id !== userId)) return;
+      if (callRow.state === "ended" || callRow.state === "rejected" || callRow.state === "missed") return;
+
+      const peerId = callRow.caller_id === userId ? callRow.callee_id : callRow.caller_id;
+      if (!peerId) return;
+
+      const relayEvent = {
+        ...parsed,
+        type: "call.signal",
+        call_id: callId,
+        from_user_id: userId
+      };
+      await pushToUserHub(this.env, peerId, relayEvent);
     }
   }
 
@@ -127,6 +152,14 @@ export class UserHub extends DurableObject<Env> {
   }
 
   private async broadcastPresence(userId: string, online: boolean, lastSeen: number): Promise<void> {
+    const userRow = await this.env.DB.prepare("SELECT privacy_json FROM users WHERE id = ?")
+      .bind(userId)
+      .first<{ privacy_json: string }>();
+    const privacy = parsePrivacyJson(userRow?.privacy_json);
+    if (privacy.last_seen === "nobody") {
+      return;
+    }
+
     const peerRows = await this.env.DB.prepare(
       `SELECT DISTINCT cm2.user_id
        FROM chat_members cm1

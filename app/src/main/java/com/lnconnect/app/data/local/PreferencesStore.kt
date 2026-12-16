@@ -24,7 +24,8 @@ data class UserPreferences(
     val serverBaseUrl: String = BuildConfig.API_BASE,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val accentPreset: AccentPreset = AccentPreset.ELECTRIC_VIOLET,
-    val dynamicColor: Boolean = false
+    val dynamicColor: Boolean = false,
+    val showNotificationPreview: Boolean = true
 )
 
 @Singleton
@@ -36,6 +37,7 @@ class PreferencesStore @Inject constructor(
     private val keyThemeMode = stringPreferencesKey("theme_mode")
     private val keyAccentPreset = stringPreferencesKey("accent_preset")
     private val keyDynamicColor = booleanPreferencesKey("dynamic_color")
+    private val keyShowNotifPreview = booleanPreferencesKey("show_notif_preview")
 
     @Volatile
     private var cachedServerUrl: String = normalizeBaseUrl(BuildConfig.API_BASE)
@@ -51,7 +53,8 @@ class PreferencesStore @Inject constructor(
                 runCatching { ThemeMode.valueOf(it) }.getOrNull()
             } ?: ThemeMode.DARK,
             accentPreset = AccentPreset.fromKey(prefs[keyAccentPreset]),
-            dynamicColor = prefs[keyDynamicColor] ?: false
+            dynamicColor = prefs[keyDynamicColor] ?: false,
+            showNotificationPreview = prefs[keyShowNotifPreview] ?: true
         )
     }
 
@@ -88,6 +91,13 @@ class PreferencesStore @Inject constructor(
     suspend fun setDynamicColor(enabled: Boolean) {
         context.prefsDataStore.edit { it[keyDynamicColor] = enabled }
     }
+
+    suspend fun setShowNotificationPreview(enabled: Boolean) {
+        context.prefsDataStore.edit { it[keyShowNotifPreview] = enabled }
+    }
+
+    suspend fun isNotificationPreviewEnabled(): Boolean =
+        context.prefsDataStore.data.first()[keyShowNotifPreview] ?: true
 
     companion object {
         fun normalizeBaseUrl(raw: String): String {

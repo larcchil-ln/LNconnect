@@ -2,6 +2,7 @@ package com.lnconnect.app.di
 
 import android.content.Context
 import androidx.room.Room
+import coil.ImageLoader
 import com.lnconnect.app.BuildConfig
 import com.lnconnect.app.data.api.AuthApi
 import com.lnconnect.app.data.api.AuthHeaderInterceptor
@@ -51,9 +52,21 @@ object AppModule {
             .addInterceptor(dynamicBaseUrlInterceptor)
             .addInterceptor(authHeaderInterceptor)
             .addInterceptor(logging)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(25, TimeUnit.SECONDS)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    @Provides
+    @Singleton
+    fun provideImageLoader(
+        @ApplicationContext context: Context,
+        okHttpClient: OkHttpClient
+    ): ImageLoader {
+        return ImageLoader.Builder(context)
+            .okHttpClient(okHttpClient)
+            .crossfade(true)
             .build()
     }
 

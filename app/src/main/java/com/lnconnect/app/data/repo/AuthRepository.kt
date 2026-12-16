@@ -1,11 +1,18 @@
 package com.lnconnect.app.data.repo
 
 import android.os.Build
+import com.lnconnect.app.data.api.ActiveSessionDto
 import com.lnconnect.app.data.api.ApiErrorResponse
 import com.lnconnect.app.data.api.AuthApi
+import com.lnconnect.app.data.api.BlockUserRequest
+import com.lnconnect.app.data.api.BlockedUserDto
+import com.lnconnect.app.data.api.ChangePasswordRequest
+import com.lnconnect.app.data.api.DeleteAccountRequest
 import com.lnconnect.app.data.api.LoginRequest
 import com.lnconnect.app.data.api.LogoutRequest
 import com.lnconnect.app.data.api.NameAvailableResponse
+import com.lnconnect.app.data.api.PatchMeRequest
+import com.lnconnect.app.data.api.PrivacySettingsDto
 import com.lnconnect.app.data.api.RecoverRequest
 import com.lnconnect.app.data.api.RefreshRequest
 import com.lnconnect.app.data.api.RegisterRequest
@@ -18,6 +25,7 @@ import com.lnconnect.app.data.db.UserEntity
 import com.lnconnect.app.data.local.CryptoTokenStore
 import com.lnconnect.app.data.local.PreferencesStore
 import com.lnconnect.app.data.local.StoredSessionTokens
+import com.lnconnect.app.push.PushTokenManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +60,7 @@ class AuthRepository @Inject constructor(
     private val tokenStore: CryptoTokenStore,
     private val preferencesStore: PreferencesStore,
     private val userDao: UserDao,
+    private val pushTokenManager: PushTokenManager,
     private val json: Json
 ) {
     private val refreshMutex = Mutex()
@@ -234,7 +243,97 @@ class AuthRepository @Inject constructor(
         }
     }
 
+    suspend fun updateProfile(
+        displayName: String? = null,
+        bio: String? = null,
+        avatarKey: String? = null
+    ): ApiResult<UserEntity> {
+        val result = safeCall {
+            authApi.updateMe(PatchMeRequest(displayName = displayName, bio = bio, avatarKey = avatarKey))
+        }
+        return when (result) {
+            is ApiResult.Success -> {
+                val entity = result.data.toEntity(isCurrent = true)
+                userDao.upsertUser(entity)
+                _sessionStatus.value = SessionStatus.Authenticated(entity)
+                ApiResult.Success(entity)
+            }
+            is ApiResult.Error -> result
+        }
+    }
+
+    suspend fun changePassword(currentPassword: String, newPassword: String): ApiResult<Unit> {
+        return when (val res = safeCall {
+            authApi.changePassword(ChangePasswordRequest(currentPassword, newPassword))
+        }) {
+            is ApiResult.Success -> ApiResult.Success(Unit)
+            is ApiResult.Error -> res
+        }
+    }
+
+    suspend fun getPrivacy(): ApiResult<PrivacySettingsDto> {
+        return safeCall { authApi.getPrivacy() }
+    }
+
+    suspend fun updatePrivacy(settings: PrivacySettingsDto): ApiResult<PrivacySettingsDto> {
+        return safeCall { authApi.updatePrivacy(settings) }
+    }
+
+    suspend fun getBlockedUsers(): ApiResult<List<BlockedUserDto>> {
+        return when (val res = safeCall { authApi.getBlockedUsers() }) {
+            is ApiResult.Success -> ApiResult.Success(res.data.blockedUsers)
+            is ApiResult.Error -> res
+        }
+    }
+
+    suspend fun blockUser(userId: String): ApiResult<Unit> {
+        return when (val res = safeCall { authApi.blockUser(BlockUserRequest(userId)) }) {
+            is ApiResult.Success -> ApiResult.Success(Unit)
+            is ApiResult.Error -> res
+        }
+    }
+
+    suspend fun unblockUser(userId: String): ApiResult<Unit> {
+        return when (val res = safeCall { authApi.unblockUser(userId) }) {
+            is ApiResult.Success -> ApiResult.Success(Unit)
+            is ApiResult.Error -> res
+        }
+    }
+
+    suspend fun getSessions(): ApiResult<List<ActiveSessionDto>> {
+        return when (val res = safeCall { authApi.getSessions() }) {
+            is ApiResult.Success -> ApiResult.Success(res.data.sessions)
+            is ApiResult.Error -> res
+        }
+    }
+
+    suspend fun revokeSession(sessionId: String): ApiResult<Unit> {
+        val currentSid = tokenStore.getTokens()?.sessionId
+        val res = safeCall { authApi.revokeSession(sessionId) }
+        return when (res) {
+            is ApiResult.Success -> {
+                if (currentSid == sessionId) {
+                    clearLocalSession()
+                }
+                ApiResult.Success(Unit)
+            }
+            is ApiResult.Error -> res
+        }
+    }
+
+    suspend fun deleteAccount(password: String): ApiResult<Unit> {
+        runCatching { pushTokenManager.unregisterToken() }
+        return when (val res = safeCall { authApi.deleteMe(DeleteAccountRequest(password)) }) {
+            is ApiResult.Success -> {
+                clearLocalSession()
+                ApiResult.Success(Unit)
+            }
+            is ApiResult.Error -> res
+        }
+    }
+
     suspend fun logout() {
+        runCatching { pushTokenManager.unregisterToken() }
         val refreshToken = tokenStore.getTokens()?.refreshToken
         runCatching {
             authApi.logout(LogoutRequest(refreshToken))

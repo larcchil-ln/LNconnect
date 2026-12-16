@@ -55,4 +55,4 @@ Catat URL Worker yang muncul (contoh: `https://lnconnect-api.<subdomain>.workers
 ```bash
 curl https://lnconnect-api.<subdomain>.workers.dev/api/health
 ```
-Pastikan respons JSON berisi `{"ok":true,"service":"lnconnect-api","version":"1.0.0"}`.
+Pastikan respons JSON berisi `{"ok":true,"service":"lnconnect-api","version":"1.6.0"}`.

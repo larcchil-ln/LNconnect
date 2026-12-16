@@ -1,9 +1,18 @@
 package com.lnconnect.app.ui.screens.chatlist
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -30,9 +39,11 @@ import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -75,6 +87,7 @@ import com.lnconnect.app.ui.components.MessageStatusTick
 import com.lnconnect.app.ui.components.TimeFormatters
 import com.lnconnect.app.ui.components.TypingDotsIndicator
 import com.lnconnect.app.ui.components.UserAvatar
+import com.lnconnect.app.ui.theme.AppMotion
 import com.lnconnect.app.ui.theme.LNTheme
 
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -176,19 +189,22 @@ fun ChatListPane(
                 .testTag("chat_search_input")
         )
 
-        // Filter Chips + Realtime Status
-        Row(
+        // Filter Chips + Group & Starred shortcuts
+        androidx.compose.foundation.lazy.LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = spacing.base, vertical = spacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(vertical = spacing.xs),
+            contentPadding = PaddingValues(horizontal = spacing.base),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf(
-                ChatFilter.ALL to "Semua",
-                ChatFilter.UNREAD to "Belum Dibaca",
-                ChatFilter.ARCHIVED to "Diarsipkan (${uiState.archivedCount})"
-            ).forEach { (filter, label) ->
+            items(
+                listOf(
+                    ChatFilter.ALL to "Semua",
+                    ChatFilter.UNREAD to "Belum Dibaca",
+                    ChatFilter.ARCHIVED to "Diarsipkan (${uiState.archivedCount})"
+                )
+            ) { (filter, label) ->
                 val selected = uiState.filter == filter
                 FilterChip(
                     selected = selected,
@@ -210,12 +226,67 @@ fun ChatListPane(
                     )
                 )
             }
+            item {
+                FilterChip(
+                    selected = false,
+                    onClick = { viewModel.openCreateGroupSheet(true) },
+                    label = { Text("Grup Baru", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Rounded.GroupAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = colors.primaryEnd
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colors.surface.copy(alpha = 0.65f),
+                        labelColor = colors.textPrimary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = false,
+                        borderColor = colors.outline
+                    ),
+                    modifier = Modifier.testTag("chip_create_group")
+                )
+            }
+            item {
+                FilterChip(
+                    selected = false,
+                    onClick = { viewModel.openStarredSheet(true) },
+                    label = { Text("Berbintang", style = MaterialTheme.typography.labelMedium) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Rounded.Star,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = Color(0xFFFFC107)
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = colors.surface.copy(alpha = 0.65f),
+                        labelColor = colors.textPrimary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = false,
+                        borderColor = colors.outline
+                    ),
+                    modifier = Modifier.testTag("chip_starred_messages")
+                )
+            }
         }
 
-        if (uiState.socketState != SocketState.Connected || uiState.outboxCount > 0) {
+        AnimatedVisibility(
+            visible = uiState.socketState != SocketState.Connected || uiState.outboxCount > 0,
+            enter = fadeIn(tween(180)) + expandVertically(),
+            exit = fadeOut(tween(150)) + shrinkVertically()
+        ) {
             Surface(
                 color = colors.elevated.copy(alpha = 0.85f),
                 shape = LNTheme.shapes.pill,
+                border = BorderStroke(1.dp, colors.outline),
                 modifier = Modifier
                     .padding(horizontal = spacing.base, vertical = 2.dp)
             ) {
@@ -256,13 +327,20 @@ fun ChatListPane(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            if (uiState.chats.isEmpty() && uiState.messageHits.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(spacing.xl),
-                    contentAlignment = Alignment.Center
-                ) {
+            AnimatedContent(
+                targetState = uiState.chats.isEmpty() && uiState.messageHits.isEmpty(),
+                transitionSpec = {
+                    fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                },
+                label = "chat_list_content"
+            ) { isEmpty ->
+                if (isEmpty) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(spacing.xl),
+                        contentAlignment = Alignment.Center
+                    ) {
                     GlassCard(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -319,33 +397,35 @@ fun ChatListPane(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(uiState.chats, key = { it.id }) { chat ->
-                        SwipeableChatRow(
-                            chat = chat,
-                            isSelected = uiState.selectedIds.contains(chat.id),
-                            isMultiSelectActive = uiState.selectedIds.isNotEmpty(),
-                            currentUserId = uiState.currentUserId,
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            onClick = {
-                                if (uiState.selectedIds.isNotEmpty()) {
+                        Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = AppMotion.standardSpring())) {
+                            SwipeableChatRow(
+                                chat = chat,
+                                isSelected = uiState.selectedIds.contains(chat.id),
+                                isMultiSelectActive = uiState.selectedIds.isNotEmpty(),
+                                currentUserId = uiState.currentUserId,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                onClick = {
+                                    if (uiState.selectedIds.isNotEmpty()) {
+                                        viewModel.toggleSelect(chat.id)
+                                    } else {
+                                        onOpenChat(chat.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     viewModel.toggleSelect(chat.id)
-                                } else {
-                                    onOpenChat(chat.id)
+                                },
+                                onSwipeArchive = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.toggleArchive(chat)
+                                },
+                                onSwipeMute = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.toggleMute(chat)
                                 }
-                            },
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.toggleSelect(chat.id)
-                            },
-                            onSwipeArchive = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.toggleArchive(chat)
-                            },
-                            onSwipeMute = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.toggleMute(chat)
-                            }
-                        )
+                            )
+                        }
                     }
 
                     if (uiState.messageHits.isNotEmpty()) {
@@ -363,7 +443,9 @@ fun ChatListPane(
                                 shape = LNTheme.shapes.medium,
                                 color = colors.surface.copy(alpha = 0.85f),
                                 border = BorderStroke(1.dp, colors.outline),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateItem()
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Row(
@@ -397,6 +479,7 @@ fun ChatListPane(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -481,6 +564,7 @@ fun ChatListPane(
                                 ) {
                                     UserAvatar(
                                         name = peer.displayName,
+                                        avatarKey = peer.avatarKey,
                                         size = 44.dp,
                                         isOnline = peer.online
                                     )
@@ -504,6 +588,29 @@ fun ChatListPane(
                 }
             }
         }
+    }
+
+    if (uiState.showCreateGroupSheet) {
+        com.lnconnect.app.ui.screens.chatroom.CreateGroupSheet(
+            searchQuery = uiState.newChatQuery,
+            searchResults = uiState.newChatResults,
+            isSearching = uiState.newChatSearching,
+            errorMessage = uiState.newChatError,
+            onQueryChange = viewModel::onNewChatQueryChange,
+            onDismiss = { viewModel.openCreateGroupSheet(false) },
+            onCreateGroup = { title, ids ->
+                viewModel.createGroup(title, ids, onOpenChat)
+            }
+        )
+    }
+
+    if (uiState.showStarredSheet) {
+        com.lnconnect.app.ui.screens.chatroom.StarredMessagesSheet(
+            stars = uiState.starredMessages,
+            isLoading = uiState.isLoadingStars,
+            onOpenChat = onOpenChat,
+            onDismiss = { viewModel.openStarredSheet(false) }
+        )
     }
 }
 
@@ -544,11 +651,20 @@ private fun SwipeableChatRow(
         enableDismissFromEndToStart = !isMultiSelectActive,
         backgroundContent = {
             val dir = dismissState.dismissDirection
-            val bgColor = when (dir) {
-                SwipeToDismissBoxValue.StartToEnd -> colors.primaryStart.copy(alpha = 0.25f)
-                SwipeToDismissBoxValue.EndToStart -> colors.warning.copy(alpha = 0.22f)
-                SwipeToDismissBoxValue.Settled -> Color.Transparent
-            }
+            val bgColor by animateColorAsState(
+                targetValue = when (dir) {
+                    SwipeToDismissBoxValue.StartToEnd -> colors.primaryStart.copy(alpha = 0.28f)
+                    SwipeToDismissBoxValue.EndToStart -> colors.warning.copy(alpha = 0.24f)
+                    SwipeToDismissBoxValue.Settled -> Color.Transparent
+                },
+                animationSpec = tween(160),
+                label = "swipe_bg"
+            )
+            val iconScale by animateFloatAsState(
+                targetValue = if (dir == SwipeToDismissBoxValue.Settled) 0.75f else 1.12f,
+                animationSpec = AppMotion.snappySpring(),
+                label = "swipe_icon_scale"
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -562,27 +678,63 @@ private fun SwipeableChatRow(
                 }
             ) {
                 if (dir == SwipeToDismissBoxValue.StartToEnd) {
-                    Icon(
-                        imageVector = if (chat.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                        contentDescription = null,
-                        tint = colors.primaryEnd
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.scale(iconScale)
+                    ) {
+                        Icon(
+                            imageVector = if (chat.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                            contentDescription = null,
+                            tint = colors.primaryEnd
+                        )
+                        Text(
+                            text = if (chat.archived) "Buka Arsip" else "Arsipkan",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primaryEnd
+                        )
+                    }
                 } else if (dir == SwipeToDismissBoxValue.EndToStart) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsOff,
-                        contentDescription = null,
-                        tint = colors.warning
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.scale(iconScale)
+                    ) {
+                        Text(
+                            text = if (chat.muted) "Bunyikan" else "Bisukan",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.warning
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsOff,
+                            contentDescription = null,
+                            tint = colors.warning
+                        )
+                    }
                 }
             }
         }
     ) {
+        val cardColor by animateColorAsState(
+            targetValue = when {
+                isSelected -> colors.primaryStart.copy(alpha = 0.22f)
+                chat.pinned -> colors.elevated.copy(alpha = 0.92f)
+                else -> colors.surface.copy(alpha = 0.88f)
+            },
+            animationSpec = tween(180),
+            label = "chat_row_bg"
+        )
+        val borderColor by animateColorAsState(
+            targetValue = if (isSelected) colors.primaryEnd else colors.outline,
+            animationSpec = tween(180),
+            label = "chat_row_border"
+        )
         Surface(
             shape = LNTheme.shapes.medium,
-            color = if (isSelected) colors.primaryStart.copy(alpha = 0.22f) else colors.surface.copy(alpha = 0.88f),
+            color = cardColor,
             border = BorderStroke(
                 width = if (isSelected) 1.5.dp else 1.dp,
-                color = if (isSelected) colors.primaryEnd else colors.outline
+                color = borderColor
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -602,6 +754,7 @@ private fun SwipeableChatRow(
                 with(sharedTransitionScope) {
                     UserAvatar(
                         name = chat.title,
+                        avatarKey = chat.peerAvatarKey,
                         size = 52.dp,
                         isOnline = chat.peerOnline,
                         modifier = Modifier.sharedElement(

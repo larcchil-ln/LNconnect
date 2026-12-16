@@ -32,6 +32,12 @@ data class ChatEntity(
     val peerUsername: String? = null,
     val peerDisplayName: String? = null,
     val peerAvatarKey: String? = null,
+    val wallpaperKey: String? = null,
+    val disappearingSec: Int = 0,
+    val memberCount: Int = 2,
+    val myRole: String = "member",
+    val pinnedMessageId: String? = null,
+    val pinnedMessageBody: String? = null,
     val peerOnline: Boolean = false,
     val peerLastSeen: Long = 0L,
     val lastMessageId: String? = null,
@@ -60,6 +66,11 @@ data class MessageEntity(
     val senderName: String,
     val type: String = "text",
     val body: String,
+    val mediaKey: String? = null,
+    val mediaMetaJson: String? = null,
+    val localMediaPath: String? = null,
+    val viewOnce: Boolean = false,
+    val forwarded: Boolean = false,
     val replyToId: String? = null,
     val replyToSender: String? = null,
     val replyToBody: String? = null,
@@ -67,6 +78,10 @@ data class MessageEntity(
     val createdAt: Long,
     val editedAt: Long? = null,
     val deletedAt: Long? = null,
+    val expiresAt: Long? = null,
+    val reactionsJson: String? = null,
+    val isStarred: Boolean = false,
+    val isPinned: Boolean = false,
     val isOutbox: Boolean = false
 )
 
@@ -82,8 +97,32 @@ data class OutboxEntity(
     val chatId: String,
     val type: String = "text",
     val body: String,
+    val mediaLocalPath: String? = null,
+    val mediaMime: String? = null,
+    val mediaKey: String? = null,
+    val mediaMetaJson: String? = null,
+    val viewOnce: Boolean = false,
     val replyToId: String? = null,
     val createdAt: Long,
     val retryCount: Int = 0,
     val lastError: String? = null
+)
+
+@Entity(tableName = "calls")
+data class CallEntity(
+    @PrimaryKey val id: String,
+    val callerId: String,
+    val calleeId: String? = null,
+    val chatId: String? = null,
+    val kind: String,
+    val state: String,
+    val startedAt: Long,
+    val answeredAt: Long? = null,
+    val endedAt: Long? = null,
+    val endReason: String? = null,
+    val peerId: String,
+    val peerUsername: String,
+    val peerDisplayName: String,
+    val peerAvatarKey: String? = null,
+    val isIncoming: Boolean = false
 )

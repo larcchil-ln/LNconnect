@@ -94,3 +94,73 @@ data class BasicOkResponse(
     val ok: Boolean = true,
     val message: String? = null
 )
+
+@Serializable
+data class PatchMeRequest(
+    @SerialName("display_name") val displayName: String? = null,
+    val bio: String? = null,
+    @SerialName("avatar_key") val avatarKey: String? = null
+)
+
+@Serializable
+data class PrivacySettingsDto(
+    @SerialName("last_seen") val lastSeen: String = "everyone",
+    @SerialName("read_receipts") val readReceipts: Boolean = true,
+    val calls: String = "everyone"
+)
+
+@Serializable
+data class ChangePasswordRequest(
+    @SerialName("current_password") val currentPassword: String,
+    @SerialName("new_password") val newPassword: String
+)
+
+@Serializable
+data class DeleteAccountRequest(
+    val password: String
+)
+
+@Serializable
+data class ActiveSessionDto(
+    val id: String,
+    val device: String,
+    @SerialName("created_at") val createdAt: Long,
+    @SerialName("expires_at") val expiresAt: Long,
+    @SerialName("is_current") val isCurrent: Boolean = false
+)
+
+@Serializable
+data class ActiveSessionsResponse(
+    val sessions: List<ActiveSessionDto> = emptyList()
+)
+
+@Serializable
+data class BlockedUserDto(
+    val id: String,
+    val username: String,
+    @SerialName("display_name") val displayName: String,
+    val bio: String = "",
+    @SerialName("avatar_key") val avatarKey: String? = null,
+    @SerialName("last_seen") val lastSeen: Long = 0L
+)
+
+@Serializable
+data class BlockedUsersResponse(
+    @SerialName("blocked_users") val blockedUsers: List<BlockedUserDto> = emptyList()
+)
+
+@Serializable
+data class BlockUserRequest(
+    @SerialName("user_id") val userId: String
+)
+
+@Serializable
+data class PushRegisterRequest(
+    val token: String,
+    val platform: String = "android"
+)
+
+@Serializable
+data class PushUnregisterRequest(
+    val token: String? = null
+)

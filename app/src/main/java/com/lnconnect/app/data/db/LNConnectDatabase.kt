@@ -43,9 +43,10 @@ interface UserDao {
         ChatEntity::class,
         MessageEntity::class,
         MessageFtsEntity::class,
-        OutboxEntity::class
+        OutboxEntity::class,
+        CallEntity::class
     ],
-    version = 2,
+    version = 5,
     exportSchema = false
 )
 abstract class LNConnectDatabase : RoomDatabase() {

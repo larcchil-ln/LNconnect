@@ -16,3 +16,7 @@
 # Retrofit
 -dontwarn retrofit2.**
 -keep class retrofit2.** { *; }
+
+# WebRTC
+-dontwarn org.webrtc.**
+-keep class org.webrtc.** { *; }

@@ -3,7 +3,13 @@ import { cors } from "hono/cors";
 import { authRoutes } from "./routes/auth";
 import { userRoutes } from "./routes/user";
 import { chatRoutes } from "./routes/chat";
+import { mediaRoutes } from "./routes/media";
+import { groupRoutes } from "./routes/groups";
+import { statusRoutes } from "./routes/status";
+import { callRoutes } from "./routes/calls";
+import { pushRoutes } from "./routes/push";
 import { verifyJwt } from "./lib/crypto";
+import { cleanupExpiredContent, flushDueScheduledMessages } from "./lib/scheduledHelper";
 import { UserHub } from "./durable/UserHub";
 import { CallRoom } from "./durable/CallRoom";
 import type { AppVariables, Env } from "./types";
@@ -36,7 +42,7 @@ app.use(
       return allowed.includes(origin) ? origin : "";
     },
     allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization"]
+    allowHeaders: ["Content-Type", "Authorization", "Range"]
   })
 );
 
@@ -44,7 +50,7 @@ app.get("/api/health", (c) => {
   return c.json({
     ok: true,
     service: "lnconnect-api",
-    version: "1.1.0"
+    version: "1.6.0"
   });
 });
 
@@ -84,6 +90,11 @@ app.get("/api/ws", async (c) => {
 app.route("/api/auth", authRoutes);
 app.route("/api", userRoutes);
 app.route("/api", chatRoutes);
+app.route("/api", mediaRoutes);
+app.route("/api", groupRoutes);
+app.route("/api", statusRoutes);
+app.route("/api", callRoutes);
+app.route("/api", pushRoutes);
 
 app.notFound((c) => c.json({ error: "not_found", message: "Endpoint tidak ditemukan." }, 404));
 
@@ -95,9 +106,7 @@ app.onError((err, c) => {
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledEvent, env: Env, _ctx: ExecutionContext): Promise<void> {
-    const nowSec = Math.floor(Date.now() / 1000);
-    await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ? OR (revoked = 1 AND created_at < ?)")
-      .bind(nowSec, nowSec - 7 * 86400)
-      .run();
+    await flushDueScheduledMessages(env);
+    await cleanupExpiredContent(env);
   }
 };

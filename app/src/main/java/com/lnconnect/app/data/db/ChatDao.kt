@@ -78,6 +78,15 @@ interface ChatDao {
     @Query("UPDATE chats SET unreadCount = 0 WHERE id = :chatId")
     suspend fun clearUnreadCount(chatId: String)
 
+    @Query("UPDATE chats SET wallpaperKey = :wallpaperKey WHERE id = :chatId")
+    suspend fun updateWallpaper(chatId: String, wallpaperKey: String?)
+
+    @Query("UPDATE chats SET disappearingSec = :sec WHERE id = :chatId")
+    suspend fun updateDisappearingSec(chatId: String, sec: Int)
+
+    @Query("UPDATE chats SET pinnedMessageId = :messageId, pinnedMessageBody = :body WHERE id = :chatId")
+    suspend fun updatePinnedBanner(chatId: String, messageId: String?, body: String?)
+
     @Query("DELETE FROM chats WHERE id = :chatId")
     suspend fun deleteChat(chatId: String)
 
@@ -111,6 +120,30 @@ interface ChatDao {
     @Query("UPDATE chats SET lastMessageStatus = :status WHERE lastMessageId IN (:messageIds)")
     suspend fun updateChatLastMessageStatus(messageIds: List<String>, status: String)
 
+    @Query("UPDATE messages SET mediaKey = NULL, localMediaPath = NULL, body = '' WHERE id = :messageId")
+    suspend fun markViewOnceOpened(messageId: String)
+
+    @Query("UPDATE messages SET body = :body, editedAt = :editedAt WHERE id = :messageId")
+    suspend fun markMessageEdited(messageId: String, body: String, editedAt: Long)
+
+    @Query("UPDATE messages SET deletedAt = :deletedAt, body = '', mediaKey = NULL, localMediaPath = NULL WHERE id = :messageId")
+    suspend fun markMessageDeleted(messageId: String, deletedAt: Long)
+
+    @Query("DELETE FROM messages WHERE id = :messageId")
+    suspend fun deleteMessageLocal(messageId: String)
+
+    @Query("UPDATE messages SET reactionsJson = :reactionsJson WHERE id = :messageId")
+    suspend fun updateMessageReactions(messageId: String, reactionsJson: String?)
+
+    @Query("UPDATE messages SET isStarred = :starred WHERE id = :messageId")
+    suspend fun updateMessageStarred(messageId: String, starred: Boolean)
+
+    @Query("UPDATE messages SET isPinned = CASE WHEN id = :pinnedMessageId THEN 1 ELSE 0 END WHERE chatId = :chatId")
+    suspend fun syncChatMessagePinFlag(chatId: String, pinnedMessageId: String?)
+
+    @Query("DELETE FROM messages WHERE expiresAt IS NOT NULL AND expiresAt <= :nowMs")
+    suspend fun deleteExpiredMessages(nowMs: Long)
+
     @Query("DELETE FROM messages WHERE chatId = :chatId")
     suspend fun clearChatMessages(chatId: String)
 
@@ -123,6 +156,9 @@ interface ChatDao {
 
     @Query("SELECT COUNT(*) FROM outbox")
     fun observeOutboxCount(): Flow<Int>
+
+    @Query("UPDATE outbox SET mediaKey = :mediaKey WHERE clientId = :clientId")
+    suspend fun updateOutboxMediaKey(clientId: String, mediaKey: String)
 
     @Query("DELETE FROM outbox WHERE clientId = :clientId")
     suspend fun removeOutbox(clientId: String)
@@ -148,12 +184,21 @@ interface ChatDao {
     suspend fun insertOutgoingOptimistic(message: MessageEntity, outbox: OutboxEntity) {
         upsertMessage(message)
         enqueueOutbox(outbox)
+        val previewText = message.body.ifBlank {
+            when (message.type) {
+                "image" -> "📷 Foto"
+                "video" -> "🎥 Video"
+                "audio" -> "🎤 Pesan suara"
+                "file" -> "📎 Dokumen"
+                else -> ""
+            }
+        }
         val chat = getChatById(message.chatId)
         if (chat != null) {
             upsertChat(
                 chat.copy(
                     lastMessageId = message.id,
-                    lastMessageText = message.body,
+                    lastMessageText = previewText,
                     lastMessageTime = message.createdAt,
                     lastMessageSenderId = message.senderId,
                     lastMessageStatus = message.status,
@@ -161,11 +206,6 @@ interface ChatDao {
                 )
             )
         }
-    }
-
-    @Transaction
-    suspend fun clearAllChatData() {
-        // Used on logout
     }
 
     @Query("DELETE FROM chats")
@@ -176,4 +216,17 @@ interface ChatDao {
 
     @Query("DELETE FROM outbox")
     suspend fun deleteAllOutbox()
+
+    // Call history operations
+    @Query("SELECT * FROM calls ORDER BY startedAt DESC")
+    fun observeCalls(): Flow<List<CallEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCalls(calls: List<CallEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCall(call: CallEntity)
+
+    @Query("DELETE FROM calls")
+    suspend fun deleteAllCalls()
 }

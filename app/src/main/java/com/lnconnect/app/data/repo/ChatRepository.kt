@@ -1,6 +1,7 @@
 package com.lnconnect.app.data.repo
 
 import android.content.Context
+import android.net.Uri
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -10,13 +11,23 @@ import androidx.work.WorkManager
 import com.lnconnect.app.data.api.ChatApi
 import com.lnconnect.app.data.api.ChatDto
 import com.lnconnect.app.data.api.ChatPrefsRequest
+import com.lnconnect.app.data.api.CreateScheduledRequest
 import com.lnconnect.app.data.api.DeliveredRequest
+import com.lnconnect.app.data.api.DisappearingRequest
+import com.lnconnect.app.data.api.EditMessageRequest
+import com.lnconnect.app.data.api.ForwardMessageRequest
+import com.lnconnect.app.data.api.MediaMeta
 import com.lnconnect.app.data.api.MessageDto
 import com.lnconnect.app.data.api.PeerUserDto
+import com.lnconnect.app.data.api.ReactMessageRequest
+import com.lnconnect.app.data.api.ReactionSummaryDto
 import com.lnconnect.app.data.api.ReadRequest
+import com.lnconnect.app.data.api.ScheduledMessageDto
 import com.lnconnect.app.data.api.SearchMessageHitDto
 import com.lnconnect.app.data.api.SendMessageRequest
+import com.lnconnect.app.data.api.StarredMessageDto
 import com.lnconnect.app.data.api.StartChatRequest
+import com.lnconnect.app.data.api.WallpaperRequest
 import com.lnconnect.app.data.db.ChatDao
 import com.lnconnect.app.data.db.ChatEntity
 import com.lnconnect.app.data.db.LocalSearchHit
@@ -24,10 +35,14 @@ import com.lnconnect.app.data.db.MessageDeliveryStatus
 import com.lnconnect.app.data.db.MessageEntity
 import com.lnconnect.app.data.db.OutboxEntity
 import com.lnconnect.app.data.local.CryptoTokenStore
+import com.lnconnect.app.data.media.MediaHelper
+import com.lnconnect.app.data.media.PreparedMedia
 import com.lnconnect.app.data.upload.OutboxSyncWorker
 import com.lnconnect.app.data.ws.RealtimeSocketClient
 import com.lnconnect.app.data.ws.SocketState
 import com.lnconnect.app.data.ws.WsEvent
+import com.lnconnect.app.push.PushNotificationHelper
+import com.lnconnect.app.push.PushTokenManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +55,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -54,7 +76,10 @@ class ChatRepository @Inject constructor(
     private val chatDao: ChatDao,
     private val authRepository: AuthRepository,
     private val tokenStore: CryptoTokenStore,
-    private val socketClient: RealtimeSocketClient
+    private val socketClient: RealtimeSocketClient,
+    private val mediaHelper: MediaHelper,
+    private val pushTokenManager: PushTokenManager,
+    private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val outboxMutex = Mutex()
@@ -82,14 +107,18 @@ class ChatRepository @Inject constructor(
                 when (status) {
                     is SessionStatus.Authenticated -> {
                         socketClient.start()
+                        pushTokenManager.syncCurrentToken()
+                        purgeExpiredLocalMessages()
                         refreshChats()
                         flushOutbox()
                     }
                     SessionStatus.Unauthenticated -> {
                         socketClient.stop()
+                        PushNotificationHelper.clearAllChatNotifications(context)
                         chatDao.deleteAllOutbox()
                         chatDao.deleteAllMessages()
                         chatDao.deleteAllChats()
+                        chatDao.deleteAllCalls()
                     }
                     SessionStatus.Checking -> Unit
                 }
@@ -102,7 +131,6 @@ class ChatRepository @Inject constructor(
             socketClient.events.collect { event ->
                 when (event) {
                     WsEvent.Connected -> {
-                        // Self-healing sync on reconnect
                         flushOutbox()
                         refreshChats()
                         openChatId?.let { activeId ->
@@ -121,6 +149,38 @@ class ChatRepository @Inject constructor(
                     is WsEvent.PresenceUpdate -> {
                         chatDao.updatePeerPresence(event.userId, event.online, event.lastSeen)
                     }
+                    is WsEvent.ViewOnceOpened -> {
+                        chatDao.markViewOnceOpened(event.messageId)
+                    }
+                    is WsEvent.MessageEdited -> {
+                        chatDao.markMessageEdited(event.messageId, event.body, event.editedAt)
+                    }
+                    is WsEvent.MessageDeleted -> {
+                        chatDao.markMessageDeleted(event.messageId, event.deletedAt)
+                        refreshChats()
+                    }
+                    is WsEvent.MessageReaction -> {
+                        val myId = tokenStore.getTokens()?.userId
+                        val normalized = event.reactions.map { r ->
+                            r.copy(byMe = myId != null && r.userIds.contains(myId))
+                        }
+                        val encoded = if (normalized.isEmpty()) null else json.encodeToString(normalized)
+                        chatDao.updateMessageReactions(event.messageId, encoded)
+                    }
+                    is WsEvent.ChatPinUpdated -> {
+                        chatDao.updatePinnedBanner(event.chatId, event.messageId, event.body)
+                        chatDao.syncChatMessagePinFlag(event.chatId, event.messageId)
+                    }
+                    is WsEvent.ChatDisappearingUpdated -> {
+                        chatDao.updateDisappearingSec(event.chatId, event.disappearingSec)
+                    }
+                    is WsEvent.ChatUpdated -> {
+                        refreshChats()
+                    }
+                    is WsEvent.CallIncoming,
+                    is WsEvent.CallAccepted,
+                    is WsEvent.CallEnded,
+                    is WsEvent.CallSignal -> Unit
                     WsEvent.Disconnected -> Unit
                 }
             }
@@ -131,9 +191,16 @@ class ChatRepository @Inject constructor(
 
     fun observeMessages(chatId: String): Flow<List<MessageEntity>> = chatDao.observeMessages(chatId)
 
+    suspend fun purgeExpiredLocalMessages() {
+        chatDao.deleteExpiredMessages(System.currentTimeMillis())
+    }
+
+    fun isChatCurrentlyOpen(chatId: String): Boolean = openChatId == chatId
+
     suspend fun setOpenChat(chatId: String?) {
         openChatId = chatId
         if (chatId != null) {
+            PushNotificationHelper.clearChatNotifications(context, chatId)
             chatDao.clearUnreadCount(chatId)
             markChatRead(chatId)
         }
@@ -215,11 +282,11 @@ class ChatRepository @Inject constructor(
 
     suspend fun syncLatestMessages(chatId: String, cursor: Long? = null): ApiResult<Long?> {
         return try {
+            purgeExpiredLocalMessages()
             val resp = chatApi.getMessages(chatId = chatId, cursor = cursor, limit = 40)
             val body = resp.body()
             if (resp.isSuccessful && body != null) {
                 val entities = body.messages.map { it.toEntity() }
-                // Populate reply snippets from local cache where available
                 val enriched = entities.map { msg ->
                     if (msg.replyToId != null) {
                         val ref = entities.firstOrNull { it.id == msg.replyToId }
@@ -264,6 +331,10 @@ class ChatRepository @Inject constructor(
         val myName = me?.user?.displayName ?: "Saya"
         val clientId = UUID.randomUUID().toString()
         val nowMs = System.currentTimeMillis()
+        val chat = chatDao.getChatById(chatId)
+        val expiresAt = if ((chat?.disappearingSec ?: 0) > 0) {
+            nowMs + (chat?.disappearingSec ?: 0) * 1000L
+        } else null
 
         val optimistic = MessageEntity(
             id = clientId,
@@ -277,6 +348,7 @@ class ChatRepository @Inject constructor(
             replyToBody = replyTo?.body,
             status = MessageDeliveryStatus.SENDING.name,
             createdAt = nowMs,
+            expiresAt = expiresAt,
             isOutbox = true
         )
         val outboxItem = OutboxEntity(
@@ -299,6 +371,242 @@ class ChatRepository @Inject constructor(
         }
     }
 
+    suspend fun sendMediaMessage(
+        chatId: String,
+        type: String,
+        prepared: PreparedMedia,
+        caption: String = "",
+        viewOnce: Boolean = false,
+        replyTo: MessageEntity? = null
+    ) {
+        val tokens = tokenStore.getTokens() ?: return
+        val me = authRepository.sessionStatus.value as? SessionStatus.Authenticated
+        val myName = me?.user?.displayName ?: "Saya"
+        val clientId = UUID.randomUUID().toString()
+        val nowMs = System.currentTimeMillis()
+        val metaJson = json.encodeToString(prepared.meta)
+        val chat = chatDao.getChatById(chatId)
+        val expiresAt = if ((chat?.disappearingSec ?: 0) > 0) {
+            nowMs + (chat?.disappearingSec ?: 0) * 1000L
+        } else null
+
+        val optimistic = MessageEntity(
+            id = clientId,
+            chatId = chatId,
+            senderId = tokens.userId,
+            senderName = myName,
+            type = type,
+            body = caption.trim(),
+            mediaKey = null,
+            mediaMetaJson = metaJson,
+            localMediaPath = prepared.file.absolutePath,
+            viewOnce = viewOnce,
+            replyToId = replyTo?.id,
+            replyToSender = replyTo?.senderName,
+            replyToBody = replyTo?.body,
+            status = MessageDeliveryStatus.SENDING.name,
+            createdAt = nowMs,
+            expiresAt = expiresAt,
+            isOutbox = true
+        )
+        val outboxItem = OutboxEntity(
+            clientId = clientId,
+            chatId = chatId,
+            type = type,
+            body = caption.trim(),
+            mediaLocalPath = prepared.file.absolutePath,
+            mediaMime = prepared.mime,
+            mediaMetaJson = metaJson,
+            viewOnce = viewOnce,
+            replyToId = replyTo?.id,
+            createdAt = nowMs
+        )
+        chatDao.insertOutgoingOptimistic(optimistic, outboxItem)
+        scope.launch {
+            val allDone = flushOutbox()
+            if (!allDone) {
+                scheduleOutboxWorker()
+            }
+        }
+    }
+
+    suspend fun editMessage(messageId: String, newBody: String): ApiResult<Unit> {
+        val trimmed = newBody.trim()
+        if (trimmed.isEmpty()) return ApiResult.Error("Pesan tidak boleh kosong.")
+        return try {
+            val resp = chatApi.editMessage(messageId, EditMessageRequest(trimmed))
+            if (resp.isSuccessful) {
+                chatDao.markMessageEdited(messageId, trimmed, System.currentTimeMillis())
+                ApiResult.Success(Unit)
+            } else {
+                ApiResult.Error("Gagal mengedit pesan (batas 15 menit mungkin berakhir).")
+            }
+        } catch (_: Exception) {
+            ApiResult.Error("Tidak dapat terhubung ke server.")
+        }
+    }
+
+    suspend fun deleteMessage(messageId: String, forEveryone: Boolean): ApiResult<Unit> {
+        return try {
+            val scopeStr = if (forEveryone) "everyone" else "me"
+            val resp = chatApi.deleteMessage(messageId, scopeStr)
+            if (resp.isSuccessful) {
+                if (forEveryone) {
+                    chatDao.markMessageDeleted(messageId, System.currentTimeMillis())
+                } else {
+                    chatDao.deleteMessageLocal(messageId)
+                }
+                refreshChats()
+                ApiResult.Success(Unit)
+            } else {
+                ApiResult.Error("Gagal menghapus pesan (${resp.code()})")
+            }
+        } catch (_: Exception) {
+            if (!forEveryone) {
+                chatDao.deleteMessageLocal(messageId)
+                ApiResult.Success(Unit)
+            } else {
+                ApiResult.Error("Koneksi dibutuhkan untuk hapus untuk semua orang.")
+            }
+        }
+    }
+
+    suspend fun reactToMessage(messageId: String, emoji: String): ApiResult<Unit> {
+        return try {
+            val resp = chatApi.reactMessage(messageId, ReactMessageRequest(emoji))
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                val encoded = if (body.reactions.isEmpty()) null else json.encodeToString(body.reactions)
+                chatDao.updateMessageReactions(messageId, encoded)
+                ApiResult.Success(Unit)
+            } else {
+                ApiResult.Error("Gagal memberi reaksi")
+            }
+        } catch (_: Exception) {
+            ApiResult.Error("Koneksi internet terputus.")
+        }
+    }
+
+    suspend fun togglePinMessage(chatId: String, message: MessageEntity): ApiResult<Unit> {
+        return try {
+            val nextPin = !message.isPinned
+            val resp = if (nextPin) chatApi.pinMessage(message.id) else chatApi.unpinMessage(message.id)
+            if (resp.isSuccessful) {
+                if (nextPin) {
+                    val preview = message.body.ifBlank { message.type }
+                    chatDao.updatePinnedBanner(chatId, message.id, preview)
+                    chatDao.syncChatMessagePinFlag(chatId, message.id)
+                } else {
+                    chatDao.updatePinnedBanner(chatId, null, null)
+                    chatDao.syncChatMessagePinFlag(chatId, null)
+                }
+                ApiResult.Success(Unit)
+            } else {
+                ApiResult.Error("Gagal menyematkan pesan")
+            }
+        } catch (_: Exception) {
+            ApiResult.Error("Koneksi internet terputus.")
+        }
+    }
+
+    suspend fun toggleStarMessage(message: MessageEntity): ApiResult<Boolean> {
+        val next = !message.isStarred
+        chatDao.updateMessageStarred(message.id, next)
+        return try {
+            val resp = if (next) chatApi.starMessage(message.id) else chatApi.unstarMessage(message.id)
+            if (resp.isSuccessful) {
+                ApiResult.Success(next)
+            } else {
+                chatDao.updateMessageStarred(message.id, !next)
+                ApiResult.Error("Gagal memperbarui bintang")
+            }
+        } catch (_: Exception) {
+            chatDao.updateMessageStarred(message.id, !next)
+            ApiResult.Error("Koneksi internet terputus.")
+        }
+    }
+
+    suspend fun getStarredMessages(): ApiResult<List<StarredMessageDto>> {
+        return try {
+            val resp = chatApi.getStarredMessages()
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                ApiResult.Success(body.stars)
+            } else {
+                ApiResult.Error("Gagal memuat pesan berbintang")
+            }
+        } catch (_: Exception) {
+            ApiResult.Error("Tidak dapat terhubung ke server.")
+        }
+    }
+
+    suspend fun forwardMessage(messageId: String, targetChatIds: List<String>): ApiResult<Unit> {
+        if (targetChatIds.isEmpty()) return ApiResult.Error("Pilih minimal 1 tujuan.")
+        return try {
+            val resp = chatApi.forwardMessage(ForwardMessageRequest(messageId, targetChatIds))
+            if (resp.isSuccessful) {
+                refreshChats()
+                ApiResult.Success(Unit)
+            } else {
+                ApiResult.Error("Gagal meneruskan pesan (${resp.code()})")
+            }
+        } catch (_: Exception) {
+            ApiResult.Error("Koneksi internet terputus.")
+        }
+    }
+
+    suspend fun setDisappearingSec(chatId: String, sec: Int): ApiResult<Unit> {
+        return try {
+            val resp = chatApi.updateDisappearing(chatId, DisappearingRequest(sec))
+            if (resp.isSuccessful) {
+                chatDao.updateDisappearingSec(chatId, sec)
+                ApiResult.Success(Unit)
+            } else {
+                ApiResult.Error("Gagal mengubah pesan sementara (${resp.code()})")
+            }
+        } catch (_: Exception) {
+            ApiResult.Error("Koneksi internet terputus.")
+        }
+    }
+
+    suspend fun scheduleMessage(chatId: String, body: String, sendAtMs: Long): ApiResult<ScheduledMessageDto> {
+        return try {
+            val resp = chatApi.createScheduledMessage(CreateScheduledRequest(chatId, body.trim(), sendAtMs))
+            val resBody = resp.body()
+            if (resp.isSuccessful && resBody != null) {
+                ApiResult.Success(resBody.scheduled)
+            } else {
+                ApiResult.Error("Gagal menjadwalkan pesan (${resp.code()})")
+            }
+        } catch (_: Exception) {
+            ApiResult.Error("Koneksi internet terputus.")
+        }
+    }
+
+    suspend fun getScheduledMessages(chatId: String): ApiResult<List<ScheduledMessageDto>> {
+        return try {
+            val resp = chatApi.getScheduledMessages(chatId)
+            val resBody = resp.body()
+            if (resp.isSuccessful && resBody != null) {
+                ApiResult.Success(resBody.scheduled)
+            } else {
+                ApiResult.Error("Gagal memuat jadwal pesan")
+            }
+        } catch (_: Exception) {
+            ApiResult.Error("Koneksi internet terputus.")
+        }
+    }
+
+    suspend fun cancelScheduledMessage(id: String): ApiResult<Unit> {
+        return try {
+            val resp = chatApi.deleteScheduledMessage(id)
+            if (resp.isSuccessful) ApiResult.Success(Unit)
+            else ApiResult.Error("Gagal membatalkan jadwal")
+        } catch (_: Exception) {
+            ApiResult.Error("Koneksi internet terputus.")
+        }
+    }
+
     suspend fun retryMessage(messageId: String) {
         val msg = chatDao.getMessageById(messageId) ?: return
         chatDao.updateMessageStatus(messageId, MessageDeliveryStatus.SENDING.name)
@@ -308,6 +616,11 @@ class ChatRepository @Inject constructor(
                 chatId = msg.chatId,
                 type = msg.type,
                 body = msg.body,
+                mediaLocalPath = msg.localMediaPath,
+                mediaMime = parseMediaMeta(msg.mediaMetaJson)?.mime,
+                mediaKey = msg.mediaKey,
+                mediaMetaJson = msg.mediaMetaJson,
+                viewOnce = msg.viewOnce,
                 replyToId = msg.replyToId,
                 createdAt = msg.createdAt
             )
@@ -324,12 +637,44 @@ class ChatRepository @Inject constructor(
         var allSuccess = true
         for (item in pending) {
             try {
+                var uploadedKey = item.mediaKey
+                if (item.mediaLocalPath != null && uploadedKey == null) {
+                    val file = File(item.mediaLocalPath)
+                    if (!file.exists()) {
+                        chatDao.updateMessageStatus(item.clientId, MessageDeliveryStatus.FAILED.name)
+                        chatDao.removeOutbox(item.clientId)
+                        continue
+                    }
+                    val uploadResp = uploadSingleFile(
+                        file = file,
+                        mime = item.mediaMime ?: "application/octet-stream",
+                        kind = item.type,
+                        chatId = item.chatId
+                    )
+                    val uploadBody = uploadResp.body()
+                    if (uploadResp.isSuccessful && uploadBody != null) {
+                        uploadedKey = uploadBody.key
+                        chatDao.updateOutboxMediaKey(item.clientId, uploadedKey)
+                    } else if (uploadResp.code() in 400..499 && uploadResp.code() != 401 && uploadResp.code() != 429) {
+                        chatDao.updateMessageStatus(item.clientId, MessageDeliveryStatus.FAILED.name)
+                        chatDao.removeOutbox(item.clientId)
+                        continue
+                    } else {
+                        chatDao.recordOutboxFailure(item.clientId, "Upload HTTP ${uploadResp.code()}")
+                        allSuccess = false
+                        break
+                    }
+                }
+
                 val resp = chatApi.sendMessage(
                     SendMessageRequest(
                         chatId = item.chatId,
                         clientId = item.clientId,
                         type = item.type,
                         body = item.body,
+                        mediaKey = uploadedKey,
+                        mediaMetaJson = item.mediaMetaJson,
+                        viewOnce = item.viewOnce,
                         replyTo = item.replyToId
                     )
                 )
@@ -337,6 +682,7 @@ class ChatRepository @Inject constructor(
                 if (resp.isSuccessful && body != null) {
                     val existing = chatDao.getMessageById(item.clientId)
                     val synced = body.message.toEntity().copy(
+                        localMediaPath = existing?.localMediaPath,
                         replyToSender = existing?.replyToSender,
                         replyToBody = existing?.replyToBody,
                         isOutbox = false
@@ -354,10 +700,86 @@ class ChatRepository @Inject constructor(
             } catch (e: Exception) {
                 chatDao.recordOutboxFailure(item.clientId, e.message)
                 allSuccess = false
-                break // Preserve FIFO order
+                break
             }
         }
         allSuccess
+    }
+
+    private suspend fun uploadSingleFile(
+        file: File,
+        mime: String,
+        kind: String,
+        chatId: String?
+    ) = chatApi.uploadMedia(
+        file = MultipartBody.Part.createFormData(
+            "file",
+            file.name,
+            file.asRequestBody(mime.toMediaTypeOrNull())
+        ),
+        kind = kind.toRequestBody("text/plain".toMediaTypeOrNull()),
+        chatId = chatId?.toRequestBody("text/plain".toMediaTypeOrNull())
+    )
+
+    suspend fun uploadAvatar(uri: Uri): ApiResult<String> {
+        return try {
+            val prepared = mediaHelper.prepareCompressedImage(uri, maxEdgePx = 720, quality = 85)
+            val resp = uploadSingleFile(prepared.file, prepared.mime, kind = "avatar", chatId = null)
+            prepared.file.delete()
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                when (val prof = authRepository.updateProfile(avatarKey = body.key)) {
+                    is ApiResult.Success -> ApiResult.Success(body.key)
+                    is ApiResult.Error -> prof
+                }
+            } else {
+                ApiResult.Error("Gagal mengunggah foto profil (${resp.code()})")
+            }
+        } catch (e: Exception) {
+            ApiResult.Error(e.message ?: "Gagal memproses foto profil.")
+        }
+    }
+
+    suspend fun setChatWallpaperFromUri(chatId: String, uri: Uri): ApiResult<String?> {
+        return try {
+            val prepared = mediaHelper.prepareCompressedImage(uri, maxEdgePx = 1440, quality = 80)
+            val resp = uploadSingleFile(prepared.file, prepared.mime, kind = "wallpaper", chatId = chatId)
+            prepared.file.delete()
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                setChatWallpaperPreset(chatId, body.key)
+            } else {
+                ApiResult.Error("Gagal mengunggah wallpaper (${resp.code()})")
+            }
+        } catch (e: Exception) {
+            ApiResult.Error(e.message ?: "Gagal memproses wallpaper.")
+        }
+    }
+
+    suspend fun setChatWallpaperPreset(chatId: String, wallpaperKey: String?): ApiResult<String?> {
+        chatDao.updateWallpaper(chatId, wallpaperKey)
+        return try {
+            val resp = chatApi.updateWallpaper(chatId, WallpaperRequest(wallpaperKey))
+            if (resp.isSuccessful) ApiResult.Success(wallpaperKey)
+            else ApiResult.Error("Wallpaper disimpan lokal (${resp.code()})")
+        } catch (_: Exception) {
+            ApiResult.Error("Wallpaper disimpan lokal (sedang offline).")
+        }
+    }
+
+    suspend fun markViewOnceOpened(messageId: String) {
+        chatDao.markViewOnceOpened(messageId)
+        runCatching { chatApi.markViewOnceOpened(messageId) }
+    }
+
+    fun parseMediaMeta(raw: String?): MediaMeta? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { json.decodeFromString<MediaMeta>(raw) }.getOrNull()
+    }
+
+    fun parseReactions(raw: String?): List<ReactionSummaryDto> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<ReactionSummaryDto>>(raw) }.getOrDefault(emptyList())
     }
 
     private fun scheduleOutboxWorker() {
@@ -459,6 +881,16 @@ class ChatRepository @Inject constructor(
         val isFromPeer = dto.senderId != myId
         val isCurrentlyOpen = openChatId == dto.chatId
 
+        val previewBody = dto.body.ifBlank {
+            when (dto.type) {
+                "image" -> "📷 Foto"
+                "video" -> "🎥 Video"
+                "audio" -> "🎤 Pesan suara"
+                "file" -> "📎 Dokumen"
+                else -> ""
+            }
+        }
+
         if (existingChat != null) {
             val nextUnread = when {
                 !isFromPeer -> existingChat.unreadCount
@@ -468,7 +900,7 @@ class ChatRepository @Inject constructor(
             chatDao.upsertChat(
                 existingChat.copy(
                     lastMessageId = dto.id,
-                    lastMessageText = dto.body,
+                    lastMessageText = previewBody,
                     lastMessageTime = dto.createdAt,
                     lastMessageSenderId = dto.senderId,
                     lastMessageStatus = entity.status,
@@ -528,6 +960,8 @@ class ChatRepository @Inject constructor(
         }
     }
 
+    fun mapChatDto(dto: ChatDto, existing: ChatEntity? = null) = dto.toEntity(existing)
+
     private fun ChatDto.toEntity(existing: ChatEntity?) = ChatEntity(
         id = id,
         type = type,
@@ -536,6 +970,12 @@ class ChatRepository @Inject constructor(
         peerUsername = peerUsername,
         peerDisplayName = peerDisplayName,
         peerAvatarKey = peerAvatarKey,
+        wallpaperKey = wallpaperKey ?: existing?.wallpaperKey,
+        disappearingSec = disappearingSec,
+        memberCount = memberCount,
+        myRole = myRole,
+        pinnedMessageId = pinnedMessageId,
+        pinnedMessageBody = pinnedMessageBody,
         peerOnline = peerOnline,
         peerLastSeen = peerLastSeen,
         lastMessageId = lastMessageId,
@@ -558,11 +998,19 @@ class ChatRepository @Inject constructor(
         senderName = senderName,
         type = type,
         body = body,
+        mediaKey = mediaKey,
+        mediaMetaJson = mediaMetaJson,
+        viewOnce = viewOnce,
+        forwarded = forwarded,
         replyToId = replyTo,
         status = MessageDeliveryStatus.fromApi(status).name,
         createdAt = createdAt,
         editedAt = editedAt,
         deletedAt = deletedAt,
+        expiresAt = expiresAt,
+        reactionsJson = if (reactions.isEmpty()) null else json.encodeToString(reactions),
+        isStarred = isStarred,
+        isPinned = isPinned,
         isOutbox = false
     )
 }

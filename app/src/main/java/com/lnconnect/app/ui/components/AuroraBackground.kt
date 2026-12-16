@@ -90,16 +90,20 @@ fun AuroraBackground(
         }
     }
 
-    val transition = rememberInfiniteTransition(label = "aurora")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "aurora_phase"
-    )
+    val phaseState = if (reducedMotion) {
+        remember { mutableFloatStateOf(0.4f) }
+    } else {
+        val transition = rememberInfiniteTransition(label = "aurora")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 18_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "aurora_phase"
+        )
+    }
 
     val particles = remember {
         listOf(
@@ -115,8 +119,6 @@ fun AuroraBackground(
             ParticleSeed(0.78f, 0.84f, 2.1f, 22f, 4.8f, 0.38f)
         )
     }
-
-    val activePhase = if (reducedMotion) 0.4f else phase
 
     Box(
         modifier = modifier
@@ -146,11 +148,12 @@ fun AuroraBackground(
             )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val activePhase = phaseState.value
             val w = size.width
             val h = size.height
-            val blobAlpha = if (colors.isDark) 0.26f else 0.16f
+            val blobAlpha = if (colors.isDark) 0.24f else 0.15f
 
-            // Blob 1: Electric Violet top-left drifting
+            // Blob 1: Primary start top-left drifting
             val c1 = Offset(
                 x = w * (0.22f + 0.12f * cos(activePhase)),
                 y = h * (0.18f + 0.08f * sin(activePhase * 0.9f))
@@ -165,7 +168,7 @@ fun AuroraBackground(
                 center = c1
             )
 
-            // Blob 2: Cyan top-right / mid drifting
+            // Blob 2: Primary end top-right / mid drifting
             val c2 = Offset(
                 x = w * (0.82f + 0.10f * sin(activePhase * 1.1f)),
                 y = h * (0.34f + 0.10f * cos(activePhase * 0.8f))
@@ -180,7 +183,7 @@ fun AuroraBackground(
                 center = c2
             )
 
-            // Blob 3: Magenta accent bottom
+            // Blob 3: Accent bottom
             val c3 = Offset(
                 x = w * (0.48f + 0.14f * sin(activePhase * 0.7f)),
                 y = h * (0.82f + 0.07f * cos(activePhase))
