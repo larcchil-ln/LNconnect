@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "586467515923",
+    "project_id": "lnconnect",
+    "storage_bucket": "lnconnect.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:586467515923:android:287ba185e033076628e9e6",
+        "android_client_info": {
+          "package_name": "com.lnconnect.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC6EF0j4kZTK2E6ly_eZdal4mgs7-xHZ7Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
