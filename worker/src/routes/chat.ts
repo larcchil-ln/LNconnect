@@ -765,7 +765,7 @@ chatRoutes.post("/messages", async (c) => {
 
   const offlinePushIds: string[] = [];
   for (const r of recipients) {
-    if (r.muted === 0 && !(await isUserOnline(c.env, r.user_id))) {
+    if (r.muted === 0) {
       offlinePushIds.push(r.user_id);
     }
   }
