@@ -1,5 +1,6 @@
 package com.lnconnect.app.push
 
+import android.app.ActivityManager
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.lnconnect.app.call.CallManager
@@ -43,7 +44,11 @@ class LNConnectFirebaseMessagingService : FirebaseMessagingService() {
         when (data["type"]) {
             "chat_message" -> {
                 val chatId = data["chat_id"] ?: return
-                if (chatRepository.isChatCurrentlyOpen(chatId)) return
+                val process = ActivityManager.RunningAppProcessInfo()
+                ActivityManager.getMyMemoryState(process)
+                val inForeground = process.importance ==
+                    ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+                if (inForeground && chatRepository.isChatCurrentlyOpen(chatId)) return
                 val senderId = data["sender_id"] ?: "user"
                 val senderName = data["sender_name"] ?: "LNConnect"
                 val preview = data["body_preview"] ?: "Pesan baru"
