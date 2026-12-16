@@ -57,7 +57,10 @@ android {
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Pakai debug.keystore proyek jika ada; jika tidak, pakai debug key bawaan Android.
+      if (file("${rootDir}/debug.keystore").exists()) {
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
     }
   }
   compileOptions {
@@ -125,6 +128,7 @@ dependencies {
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.logging.interceptor)
   implementation(libs.okhttp)
+  implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.10.0")
   implementation(libs.retrofit)
   implementation(libs.converter.kotlinx.serialization)
   implementation(platform(libs.firebase.bom))
