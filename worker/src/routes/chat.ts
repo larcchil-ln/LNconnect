@@ -780,7 +780,7 @@ chatRoutes.post("/messages", async (c) => {
         message_id: messageId,
         sender_id: userId,
         sender_name: sender?.display_name ?? "Pengguna",
-        message_type: parsed.data.type,
+        msg_type: parsed.data.type,
         body_preview: preview.slice(0, 140),
         created_at: nowMs
       },
