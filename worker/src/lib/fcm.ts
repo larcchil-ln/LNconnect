@@ -105,6 +105,7 @@ async function getFcmAccessToken(sa: ServiceAccountJson): Promise<string | null>
       body: body.toString()
     });
     if (!tokenRes.ok) {
+      console.log(`FCMCEK oauth ${tokenRes.status}: ${await tokenRes.text()}`);
       return null;
     }
     const tokenData = (await tokenRes.json()) as { access_token?: string; expires_in?: number };
@@ -130,7 +131,10 @@ export async function sendFcmDataToUsers(
 ): Promise<void> {
   if (userIds.length === 0) return;
   const sa = parseServiceAccount(env.FCM_SERVICE_ACCOUNT_JSON);
-  if (!sa) return;
+  if (!sa) {
+    console.log("FCMCEK secret kosong / JSON tidak valid");
+    return;
+  }
 
   const uniqueUsers = Array.from(new Set(userIds));
   const placeholders = uniqueUsers.map(() => "?").join(",");
@@ -141,10 +145,14 @@ export async function sendFcmDataToUsers(
     .all<{ user_id: string; token: string }>();
 
   const targets = tokenRows.results ?? [];
+  console.log(`FCMCEK jumlah token tujuan: ${targets.length}`);
   if (targets.length === 0) return;
 
   const accessToken = await getFcmAccessToken(sa);
-  if (!accessToken) return;
+  if (!accessToken) {
+    console.log("FCMCEK gagal ambil access token Google");
+    return;
+  }
 
   const data: Record<string, string> = {};
   for (const [key, val] of Object.entries(rawData)) {
@@ -176,8 +184,9 @@ export async function sendFcmDataToUsers(
           })
         });
 
+        const errText = res.ok ? "" : await res.text().catch(() => "");
+        console.log(`FCMCEK kirim ${res.status} ${errText.slice(0, 300)}`);
         if (res.status === 404 || res.status === 400) {
-          const errText = await res.text().catch(() => "");
           if (errText.includes("UNREGISTERED") || errText.includes("INVALID_ARGUMENT")) {
             await env.DB.prepare("DELETE FROM push_tokens WHERE user_id = ? AND token = ?")
               .bind(target.user_id, target.token)
