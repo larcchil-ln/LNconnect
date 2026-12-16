@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -162,10 +163,14 @@ fun CallsPane(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 640.dp)
                 .padding(horizontal = spacing.base, vertical = spacing.xs),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -176,8 +181,16 @@ fun CallsPane(
                     onClick = { viewModel.setFilter(CallHistoryFilter.ALL) },
                     label = { Text("Semua") },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primaryStart.copy(alpha = 0.25f),
-                        selectedLabelColor = colors.textPrimary
+                        selectedContainerColor = colors.primaryStart,
+                        selectedLabelColor = Color.White,
+                        containerColor = colors.surface,
+                        labelColor = colors.textSecondary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = uiState.filter == CallHistoryFilter.ALL,
+                        borderColor = colors.outline,
+                        selectedBorderColor = colors.primaryStart
                     )
                 )
                 FilterChip(
@@ -185,8 +198,16 @@ fun CallsPane(
                     onClick = { viewModel.setFilter(CallHistoryFilter.MISSED) },
                     label = { Text("Tak Terjawab") },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.danger.copy(alpha = 0.22f),
-                        selectedLabelColor = colors.danger
+                        selectedContainerColor = colors.danger,
+                        selectedLabelColor = Color.White,
+                        containerColor = colors.surface,
+                        labelColor = colors.textSecondary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = uiState.filter == CallHistoryFilter.MISSED,
+                        borderColor = colors.outline,
+                        selectedBorderColor = colors.danger
                     )
                 )
             }
@@ -194,7 +215,7 @@ fun CallsPane(
             OutlinedButton(
                 onClick = { viewModel.openNewCallSheet(true) },
                 shape = LNTheme.shapes.pill,
-                border = BorderStroke(1.dp, colors.primaryEnd.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, colors.primaryStart.copy(alpha = 0.55f)),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier
                     .height(48.dp)
@@ -203,18 +224,21 @@ fun CallsPane(
                 Icon(
                     imageVector = Icons.Rounded.AddIcCall,
                     contentDescription = null,
-                    tint = colors.primaryEnd,
+                    tint = colors.iconPrimary,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Panggil", color = colors.textPrimary)
+                Text("Panggil", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
 
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
             onRefresh = viewModel::refresh,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .weight(1f)
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -319,7 +343,7 @@ private fun CallHistoryRow(
     val (dirIcon, dirTint) = when {
         isMissed -> Icons.AutoMirrored.Rounded.CallMissed to colors.danger
         call.isIncoming -> Icons.AutoMirrored.Rounded.CallReceived to colors.online
-        else -> Icons.AutoMirrored.Rounded.CallMade to colors.primaryEnd
+        else -> Icons.AutoMirrored.Rounded.CallMade to colors.iconSecondary
     }
 
     val durationText = if (call.answeredAt != null && call.endedAt != null && call.endedAt > call.answeredAt) {
@@ -336,8 +360,9 @@ private fun CallHistoryRow(
     }
 
     Surface(
-        color = colors.surface.copy(alpha = 0.74f),
+        color = colors.surface,
         shape = LNTheme.shapes.medium,
+        shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(1.dp, colors.outline),
         modifier = Modifier
             .fillMaxWidth()
@@ -392,7 +417,7 @@ private fun CallHistoryRow(
                 Icon(
                     imageVector = Icons.Rounded.Call,
                     contentDescription = "Panggil suara ${call.peerDisplayName}",
-                    tint = colors.primaryEnd
+                    tint = colors.iconPrimary
                 )
             }
             IconButton(
@@ -402,7 +427,7 @@ private fun CallHistoryRow(
                 Icon(
                     imageVector = Icons.Rounded.Videocam,
                     contentDescription = "Video call ${call.peerDisplayName}",
-                    tint = colors.primaryStart
+                    tint = colors.iconSecondary
                 )
             }
         }
@@ -528,13 +553,13 @@ private fun NewCallContactSheet(
                                 onClick = { onCallUser(user, false) },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Rounded.Call, contentDescription = "Panggil suara", tint = colors.primaryEnd)
+                                Icon(Icons.Rounded.Call, contentDescription = "Panggil suara", tint = colors.iconPrimary)
                             }
                             IconButton(
                                 onClick = { onCallUser(user, true) },
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = colors.primaryStart)
+                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = colors.iconSecondary)
                             }
                         }
                     }

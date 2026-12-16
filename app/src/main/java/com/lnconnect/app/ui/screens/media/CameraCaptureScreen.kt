@@ -18,6 +18,7 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
@@ -62,6 +64,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -77,9 +81,18 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.util.UUID
 
+private enum class CameraCaptureMode(val label: String) {
+    PHOTO("Foto"),
+    VIDEO("Video"),
+    VIDEO_NOTE("Catatan Video")
+}
+
+private const val MAX_VIDEO_NOTE_MS = 60_000L
+
 @Composable
 fun CameraCaptureScreen(
-    onCaptured: (path: String, isVideo: Boolean) -> Unit,
+    startVideoNote: Boolean = false,
+    onCaptured: (path: String, isVideo: Boolean, isVideoNote: Boolean) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -114,8 +127,13 @@ fun CameraCaptureScreen(
         }
     }
 
-    var isVideoMode by remember { mutableStateOf(false) }
-    var useFrontCamera by remember { mutableStateOf(false) }
+    var captureMode by remember(startVideoNote) {
+        mutableStateOf(if (startVideoNote) CameraCaptureMode.VIDEO_NOTE else CameraCaptureMode.PHOTO)
+    }
+    val isVideoMode = captureMode != CameraCaptureMode.PHOTO
+    val isVideoNoteMode = captureMode == CameraCaptureMode.VIDEO_NOTE
+
+    var useFrontCamera by remember(startVideoNote) { mutableStateOf(startVideoNote) }
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_AUTO) }
     var isRecording by remember { mutableStateOf(false) }
     var recordElapsedMs by remember { mutableLongStateOf(0L) }
@@ -124,14 +142,24 @@ fun CameraCaptureScreen(
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
-    val previewView = remember { PreviewView(context) }
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
 
-    LaunchedEffect(isRecording) {
+    LaunchedEffect(isRecording, isVideoNoteMode) {
         if (isRecording) {
             val start = System.currentTimeMillis()
             while (isRecording) {
-                recordElapsedMs = System.currentTimeMillis() - start
-                delay(200L)
+                val elapsed = System.currentTimeMillis() - start
+                recordElapsedMs = elapsed
+                if (isVideoNoteMode && elapsed >= MAX_VIDEO_NOTE_MS) {
+                    activeRecording?.stop()
+                    isRecording = false
+                    break
+                }
+                delay(100L)
             }
         } else {
             recordElapsedMs = 0L
@@ -160,8 +188,9 @@ fun CameraCaptureScreen(
                 }
                 provider.unbindAll()
                 if (isVideoMode) {
+                    val quality = if (isVideoNoteMode) Quality.SD else Quality.HD
                     val recorder = Recorder.Builder()
-                        .setQualitySelector(QualitySelector.from(Quality.HD))
+                        .setQualitySelector(QualitySelector.from(quality))
                         .build()
                     val vc = VideoCapture.withOutput(recorder)
                     videoCapture = vc
@@ -185,7 +214,7 @@ fun CameraCaptureScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(if (isVideoNoteMode) Color(0xFF051814) else Color.Black)
     ) {
         if (!hasCameraPerm) {
             Column(
@@ -198,7 +227,7 @@ fun CameraCaptureScreen(
                 Icon(
                     imageVector = Icons.Rounded.PhotoCamera,
                     contentDescription = null,
-                    tint = colors.primaryEnd,
+                    tint = colors.iconPrimary,
                     modifier = Modifier.size(54.dp)
                 )
                 Spacer(Modifier.height(16.dp))
@@ -210,7 +239,7 @@ fun CameraCaptureScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "LNConnect membutuhkan akses kamera untuk mengambil foto atau video langsung ke ruang chat.",
+                    text = "LNConnect membutuhkan akses kamera untuk mengambil foto, video, atau catatan video.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.78f),
                     textAlign = TextAlign.Center
@@ -239,10 +268,67 @@ fun CameraCaptureScreen(
             return@Box
         }
 
-        AndroidView(
-            factory = { previewView },
-            modifier = Modifier.fillMaxSize()
-        )
+        if (isVideoNoteMode) {
+            // WhatsApp-style circular viewfinder in the center with animated ring
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(bottom = 64.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                val ringProgress = (recordElapsedMs.toFloat() / MAX_VIDEO_NOTE_MS.toFloat()).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier.size(296.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(278.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black)
+                    ) {
+                        AndroidView(
+                            factory = { previewView },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = 5.dp.toPx()
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.24f),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = stroke)
+                        )
+                        if (isRecording && ringProgress > 0f) {
+                            drawArc(
+                                color = colors.primaryEnd,
+                                startAngle = -90f,
+                                sweepAngle = 360f * ringProgress,
+                                useCenter = false,
+                                style = Stroke(width = stroke, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = if (isRecording) {
+                        "Merekam Catatan Video • ${MediaHelper.formatDuration(recordElapsedMs)} / 1:00"
+                    } else {
+                        "Ketuk tombol merah untuk merekam catatan video"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.84f)
+                )
+            }
+        } else {
+            AndroidView(
+                factory = { previewView },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Top controls
         Row(
@@ -337,29 +423,42 @@ fun CameraCaptureScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf(false to "Foto", true to "Video").forEach { (videoFlag, label) ->
-                    val selected = isVideoMode == videoFlag
+                CameraCaptureMode.entries.forEach { mode ->
+                    val selected = captureMode == mode
                     Surface(
-                        onClick = { if (!isRecording) isVideoMode = videoFlag },
+                        onClick = {
+                            if (!isRecording) {
+                                captureMode = mode
+                                if (mode == CameraCaptureMode.VIDEO_NOTE) {
+                                    useFrontCamera = true
+                                }
+                            }
+                        },
                         shape = LNTheme.shapes.pill,
                         color = if (selected) colors.primaryStart else Color.Black.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                        modifier = Modifier.testTag("camera_mode_${mode.name.lowercase()}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val icon = when (mode) {
+                                CameraCaptureMode.PHOTO -> Icons.Rounded.PhotoCamera
+                                CameraCaptureMode.VIDEO -> Icons.Rounded.Videocam
+                                CameraCaptureMode.VIDEO_NOTE -> Icons.Rounded.RadioButtonChecked
+                            }
                             Icon(
-                                imageVector = if (videoFlag) Icons.Rounded.Videocam else Icons.Rounded.PhotoCamera,
+                                imageVector = icon,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(label, color = Color.White, style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.width(5.dp))
+                            Text(mode.label, color = Color.White, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -386,7 +485,7 @@ fun CameraCaptureScreen(
                                 ContextCompat.getMainExecutor(context),
                                 object : ImageCapture.OnImageSavedCallback {
                                     override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                                        onCaptured(outFile.absolutePath, false)
+                                        onCaptured(outFile.absolutePath, false, false)
                                     }
 
                                     override fun onError(exception: ImageCaptureException) {
@@ -400,7 +499,8 @@ fun CameraCaptureScreen(
                                 isRecording = false
                             } else {
                                 val vc = videoCapture ?: return@clickable
-                                val outFile = File(outDir, "vid_${UUID.randomUUID()}.mp4")
+                                val prefix = if (isVideoNoteMode) "vnote" else "vid"
+                                val outFile = File(outDir, "${prefix}_${UUID.randomUUID()}.mp4")
                                 val opts = FileOutputOptions.Builder(outFile).build()
                                 var pending = vc.output.prepareRecording(context, opts)
                                 if (hasAudioPerm) {
@@ -412,7 +512,7 @@ fun CameraCaptureScreen(
                                         is VideoRecordEvent.Finalize -> {
                                             isRecording = false
                                             if (!event.hasError()) {
-                                                onCaptured(outFile.absolutePath, true)
+                                                onCaptured(outFile.absolutePath, true, isVideoNoteMode)
                                             } else {
                                                 outFile.delete()
                                                 statusError = "Gagal merekam video."

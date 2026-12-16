@@ -145,7 +145,7 @@ fun MessageActionSheet(
             ActionSheetRow(
                 icon = Icons.AutoMirrored.Rounded.Reply,
                 label = "Balas Pesan",
-                tint = colors.primaryEnd,
+                tint = colors.iconPrimary,
                 onClick = onReply
             )
             if (message.body.isNotBlank()) {
@@ -160,7 +160,7 @@ fun MessageActionSheet(
                 ActionSheetRow(
                     icon = Icons.Rounded.Edit,
                     label = "Edit Pesan",
-                    tint = colors.primaryStart,
+                    tint = colors.iconSecondary,
                     onClick = onEdit
                 )
             }
@@ -173,7 +173,7 @@ fun MessageActionSheet(
             ActionSheetRow(
                 icon = if (message.isStarred) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                 label = if (message.isStarred) "Hapus Bintang" else "Bintangi Pesan",
-                tint = Color(0xFFFFC107),
+                tint = colors.accent,
                 onClick = onToggleStar
             )
             if (!message.viewOnce) {
@@ -300,7 +300,7 @@ fun ForwardPickerSheet(
                             Icon(
                                 imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                 contentDescription = null,
-                                tint = if (checked) colors.primaryEnd else colors.textMuted
+                                tint = if (checked) colors.iconPrimary else colors.textMuted
                             )
                         }
                     }
@@ -346,7 +346,7 @@ fun DisappearingPickerSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.Timer, contentDescription = null, tint = colors.primaryEnd)
+                Icon(Icons.Rounded.Timer, contentDescription = null, tint = colors.iconPrimary)
                 Text("Pesan Sementara", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
             }
             Text(
@@ -372,7 +372,7 @@ fun DisappearingPickerSheet(
                         Icon(
                             imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                             contentDescription = null,
-                            tint = if (selected) colors.primaryEnd else colors.textMuted
+                            tint = if (selected) colors.iconPrimary else colors.textMuted
                         )
                     }
                 }
@@ -424,7 +424,7 @@ fun ScheduleMessageSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Rounded.ScheduleSend, contentDescription = null, tint = colors.primaryEnd)
+                Icon(Icons.Rounded.ScheduleSend, contentDescription = null, tint = colors.iconPrimary)
                 Text("Jadwalkan Pesan", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
             }
 

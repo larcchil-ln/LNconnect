@@ -1,7 +1,9 @@
 package com.lnconnect.app.ui.screens.chatroom
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +27,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ScheduleSend
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,10 +52,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.lnconnect.app.R
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.ui.theme.LNTheme
 
@@ -63,9 +67,9 @@ fun AttachmentPickerSheet(
     onDismiss: () -> Unit,
     onPickGallery: () -> Unit,
     onOpenCamera: () -> Unit,
+    onOpenVideoNote: () -> Unit,
     onPickDocument: () -> Unit,
-    onOpenWallpaper: () -> Unit,
-    onOpenSchedule: () -> Unit
+    onOpenWallpaper: () -> Unit
 ) {
     val colors = LNTheme.colors
     val spacing = LNTheme.spacing
@@ -96,7 +100,7 @@ fun AttachmentPickerSheet(
                 AttachOptionTile(
                     icon = Icons.Rounded.PhotoLibrary,
                     label = "Galeri",
-                    tint = colors.primaryStart,
+                    tint = colors.iconPrimary,
                     tag = "attach_gallery",
                     onClick = {
                         onDismiss()
@@ -114,9 +118,19 @@ fun AttachmentPickerSheet(
                     }
                 )
                 AttachOptionTile(
-                    icon = Icons.Rounded.Description,
-                    label = "Dokumen",
+                    icon = Icons.Rounded.RadioButtonChecked,
+                    label = "Catatan Video",
                     tint = colors.primaryEnd,
+                    tag = "attach_video_note",
+                    onClick = {
+                        onDismiss()
+                        onOpenVideoNote()
+                    }
+                )
+                AttachOptionTile(
+                    icon = Icons.Rounded.Description,
+                    label = "Berkas",
+                    tint = colors.iconSecondary,
                     tag = "attach_document",
                     onClick = {
                         onDismiss()
@@ -131,16 +145,6 @@ fun AttachmentPickerSheet(
                     onClick = {
                         onDismiss()
                         onOpenWallpaper()
-                    }
-                )
-                AttachOptionTile(
-                    icon = androidx.compose.material.icons.Icons.Rounded.ScheduleSend,
-                    label = "Jadwal",
-                    tint = colors.warning,
-                    tag = "attach_schedule",
-                    onClick = {
-                        onDismiss()
-                        onOpenSchedule()
                     }
                 )
             }
@@ -219,8 +223,8 @@ fun PendingAttachmentSheet(
                 Text(
                     text = when (draft.type) {
                         "image" -> "Pratinjau Foto"
-                        "video" -> "Pratinjau Video"
-                        else -> "Pratinjau Dokumen"
+                        "video" -> if (draft.prepared.meta.isVideoNote) "Pratinjau Catatan Video" else "Pratinjau Video"
+                        else -> "Pratinjau Berkas"
                     },
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.textPrimary
@@ -235,14 +239,14 @@ fun PendingAttachmentSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(220.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(colors.elevated)
+                            .height(240.dp)
+                            .background(colors.elevated),
+                        contentAlignment = Alignment.Center
                     ) {
                         AsyncImage(
                             model = draft.prepared.file,
                             contentDescription = "Pratinjau gambar",
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -258,10 +262,23 @@ fun PendingAttachmentSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Rounded.Videocam, contentDescription = null, tint = colors.primaryEnd, modifier = Modifier.size(32.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.iconPrimary.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (draft.prepared.meta.isVideoNote) Icons.Rounded.RadioButtonChecked else Icons.Rounded.Videocam,
+                                    contentDescription = null,
+                                    tint = colors.iconPrimary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
                             Column {
                                 Text(
-                                    text = draft.prepared.meta.fileName.ifBlank { "Video" },
+                                    text = if (draft.prepared.meta.isVideoNote) "Catatan Video Bulat" else draft.prepared.meta.fileName.ifBlank { "Video" },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = colors.textPrimary,
                                     maxLines = 1,
@@ -287,7 +304,7 @@ fun PendingAttachmentSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, tint = colors.primaryEnd, modifier = Modifier.size(32.dp))
+                            Icon(Icons.Rounded.Description, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(32.dp))
                             Column {
                                 Text(
                                     text = draft.prepared.meta.fileName,
@@ -314,7 +331,7 @@ fun PendingAttachmentSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Visibility, contentDescription = null, tint = colors.primaryEnd)
+                        Icon(Icons.Rounded.Visibility, contentDescription = null, tint = colors.iconPrimary)
                         Column {
                             Text("Sekali Lihat", style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
                             Text("Media terhapus setelah dibuka penerima", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
@@ -373,10 +390,11 @@ fun WallpaperPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val presets = listOf(
-        Triple("preset:aurora", "Aurora", listOf(Color(0xFF1A103D), Color(0xFF0A2438))),
-        Triple("preset:midnight", "Midnight", listOf(Color(0xFF0D0E18), Color(0xFF1B1936))),
-        Triple("preset:ocean", "Samudra", listOf(Color(0xFF042A3B), Color(0xFF0E4D64))),
-        Triple("preset:rose", "Senja", listOf(Color(0xFF2B102E), Color(0xFF42183B)))
+        Triple("preset:ocean_mist", "Ocean Mist", listOf(Color(0xFF063B40), Color(0xFF2DD4BF))),
+        Triple("preset:forest", "Forest", listOf(Color(0xFF05382A), Color(0xFF0F6B4E))),
+        Triple("preset:emerald", "Emerald", listOf(Color(0xFF047857), Color(0xFF10B981))),
+        Triple("preset:mint", "Mint", listOf(Color(0xFF0A6C63), Color(0xFF5EEAD4))),
+        Triple("preset:deep_teal", "Deep Teal", listOf(Color(0xFF031F23), Color(0xFF14797E)))
     )
 
     ModalBottomSheet(
@@ -400,7 +418,7 @@ fun WallpaperPickerSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 presets.forEach { (key, label, palette) ->
                     Column(
@@ -412,17 +430,39 @@ fun WallpaperPickerSheet(
                                 onSelectPreset(key)
                                 onDismiss()
                             }
-                            .padding(4.dp)
+                            .padding(3.dp)
+                            .testTag("wallpaper_$key")
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(68.dp)
+                                .height(72.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Brush.linearGradient(palette))
+                                .border(1.dp, colors.outline, RoundedCornerShape(12.dp))
+                        ) {
+                            if (key == "preset:ocean_mist") {
+                                Image(
+                                    painter = painterResource(id = R.drawable.lnconnect_ocean_mist_wallpaper),
+                                    contentDescription = label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Brush.linearGradient(palette))
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
                     }
                 }
             }
@@ -439,7 +479,12 @@ fun WallpaperPickerSheet(
                     shape = LNTheme.shapes.pill,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = null,
+                        tint = colors.iconPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text("Pilih Foto", fontWeight = FontWeight.Medium)
                 }
@@ -452,7 +497,12 @@ fun WallpaperPickerSheet(
                     border = BorderStroke(1.dp, colors.outline),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        tint = colors.iconSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text("Reset Default")
                 }

@@ -279,7 +279,7 @@ private fun SystemPipCallView(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0B12)),
+            .background(Color(0xFF051815)),
         contentAlignment = Alignment.Center
     ) {
         if (call.kind == "video" && call.remoteVideoEnabled && remoteVideoTrack != null) {
@@ -483,7 +483,7 @@ private fun IncomingCallScreen(
                         Icon(
                             imageVector = if (call.kind == "video") Icons.Rounded.Videocam else Icons.Rounded.Call,
                             contentDescription = null,
-                            tint = colors.primaryEnd,
+                            tint = colors.iconPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(

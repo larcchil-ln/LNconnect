@@ -229,7 +229,7 @@ fun PrivacySettingsScreen(
                                 .height(48.dp)
                                 .testTag("change_password_button")
                         ) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, tint = colors.primaryEnd)
+                            Icon(Icons.Rounded.Key, contentDescription = null, tint = colors.iconPrimary)
                             Spacer(Modifier.width(8.dp))
                             Text("Ubah Kata Sandi", color = colors.textPrimary)
                         }

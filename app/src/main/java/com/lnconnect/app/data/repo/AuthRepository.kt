@@ -407,7 +407,7 @@ class AuthRepository @Inject constructor(
             }
         } catch (_: ServerNotConfiguredException) {
             ApiResult.Error(
-                message = "Server belum dihubungkan. Ketuk 'Hubungkan ke Server' untuk mengisi URL Worker.",
+                message = "Layanan sedang tidak tersedia. Periksa koneksi internetmu dan coba lagi.",
                 isServerMissing = true
             )
         } catch (_: IOException) {

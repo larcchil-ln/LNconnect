@@ -59,11 +59,11 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 private val AvatarPalettes = listOf(
-    Color(0xFF7C5CFF) to Color(0xFF00D4FF),
-    Color(0xFFFF5CA8) to Color(0xFF7C5CFF),
-    Color(0xFF2EE6A6) to Color(0xFF00B4D8),
-    Color(0xFFFF9F1C) to Color(0xFFFF5CA8),
-    Color(0xFF4CC9F0) to Color(0xFF4361EE)
+    Color(0xFF083D2E) to Color(0xFF147458),
+    Color(0xFF0F6B5B) to Color(0xFF28997B),
+    Color(0xFF1D4E4F) to Color(0xFF317873),
+    Color(0xFF335C67) to Color(0xFF548C9B),
+    Color(0xFF2D4A3E) to Color(0xFF4A7862)
 )
 
 @Composable
@@ -138,9 +138,9 @@ fun MessageStatusTick(
     val targetTint = when (status) {
         MessageDeliveryStatus.SENDING -> if (onOutgoingBubble) Color.White.copy(alpha = 0.78f) else colors.textMuted
         MessageDeliveryStatus.SENT -> if (onOutgoingBubble) Color.White.copy(alpha = 0.85f) else colors.textSecondary
-        MessageDeliveryStatus.DELIVERED -> if (onOutgoingBubble) Color.White.copy(alpha = 0.88f) else colors.textSecondary
-        MessageDeliveryStatus.READ -> if (onOutgoingBubble) Color(0xFF9DF7FF) else colors.primaryEnd
-        MessageDeliveryStatus.FAILED -> colors.danger
+        MessageDeliveryStatus.DELIVERED -> if (onOutgoingBubble) Color.White.copy(alpha = 0.90f) else colors.textSecondary
+        MessageDeliveryStatus.READ -> if (onOutgoingBubble) Color(0xFF7BF1C6) else colors.iconPrimary
+        MessageDeliveryStatus.FAILED -> if (onOutgoingBubble) Color(0xFFFFB4C0) else colors.danger
     }
     val tint by animateColorAsState(
         targetValue = targetTint,

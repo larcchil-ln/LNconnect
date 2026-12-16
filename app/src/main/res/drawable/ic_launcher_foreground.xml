@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_lnconnect_launcher_1797362470676"
+        android:drawable="@drawable/lnconnect_app_icon"
         android:gravity="center" />
 </layer-list>

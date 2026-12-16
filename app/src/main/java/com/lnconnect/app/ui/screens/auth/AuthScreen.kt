@@ -45,8 +45,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -85,6 +83,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -125,12 +124,18 @@ fun AuthScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
 
     var focusedField by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     // Haptic feedback on auth errors
     LaunchedEffect(uiState.formError) {
@@ -170,42 +175,7 @@ fun AuthScreen(
                     .padding(horizontal = spacing.xl, vertical = spacing.base),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Server connection pill
-                Surface(
-                    onClick = { viewModel.openServerSheet(true) },
-                    shape = LNTheme.shapes.pill,
-                    color = colors.elevated.copy(alpha = 0.8f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (uiState.isServerConnected) colors.online.copy(alpha = 0.45f)
-                        else colors.warning.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier.testTag("auth_server_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isServerConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                            contentDescription = null,
-                            tint = if (uiState.isServerConnected) colors.online else colors.warning,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (uiState.isServerConnected) {
-                                stringResource(R.string.auth_server_connected)
-                            } else {
-                                stringResource(R.string.auth_server_setup)
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textPrimary
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(spacing.lg))
+                Spacer(Modifier.height(spacing.xl))
 
                 LNConnectLogo(
                     size = 76.dp,
@@ -284,7 +254,10 @@ fun AuthScreen(
                                 imeAction = ImeAction.Next
                             ),
                             modifier = Modifier
-                                .onFocusChanged { if (it.isFocused) focusedField = "username" }
+                                .onFocusChanged {
+                                    if (it.isFocused) focusedField = "username"
+                                    else if (focusedField == "username") focusedField = ""
+                                }
                                 .testTag("auth_username_input")
                         )
 
@@ -314,7 +287,10 @@ fun AuthScreen(
                                         imeAction = ImeAction.Next
                                     ),
                                     modifier = Modifier
-                                        .onFocusChanged { if (it.isFocused) focusedField = "displayName" }
+                                        .onFocusChanged {
+                                            if (it.isFocused) focusedField = "displayName"
+                                            else if (focusedField == "displayName") focusedField = ""
+                                        }
                                         .testTag("auth_display_name_input")
                                 )
                             }
@@ -365,7 +341,10 @@ fun AuthScreen(
                                 }
                             ),
                             modifier = Modifier
-                                .onFocusChanged { if (it.isFocused) focusedField = "password" }
+                                .onFocusChanged {
+                                    if (it.isFocused) focusedField = "password"
+                                    else if (focusedField == "password") focusedField = ""
+                                }
                                 .testTag("auth_password_input")
                         )
 
@@ -422,14 +401,14 @@ fun AuthScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Key,
                                     contentDescription = null,
-                                    tint = colors.primaryEnd,
+                                    tint = colors.iconPrimary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.auth_forgot_password),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = colors.primaryEnd
+                                    color = colors.iconPrimary
                                 )
                             }
                         }
@@ -506,9 +485,9 @@ fun AuthScreen(
                         .height(48.dp)
                         .testTag("recovery_copy_button")
                 ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.primaryEnd)
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.iconPrimary)
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.recovery_copy), color = colors.primaryEnd)
+                    Text(stringResource(R.string.recovery_copy), color = colors.iconPrimary)
                 }
 
                 Spacer(Modifier.height(spacing.md))
@@ -547,61 +526,7 @@ fun AuthScreen(
         }
     }
 
-    // 2. Server Setup Sheet ("Hubungkan ke Server")
-    if (uiState.showServerSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { viewModel.openServerSheet(false) },
-            sheetState = sheetState,
-            containerColor = colors.surface,
-            shape = LNTheme.shapes.sheet
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = spacing.xl, vertical = spacing.base)
-            ) {
-                Text(
-                    text = "Hubungkan ke Server Cloudflare",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = colors.textPrimary
-                )
-                Spacer(Modifier.height(spacing.xs))
-                Text(
-                    text = "Masukkan URL Cloudflare Worker LNConnect milikmu (atau isi LNCONNECT_API_BASE di gradle.properties).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary
-                )
-                Spacer(Modifier.height(spacing.base))
-
-                LNTextField(
-                    value = uiState.serverInput,
-                    onValueChange = viewModel::onServerInputChange,
-                    label = "URL Worker (https://...workers.dev)",
-                    errorMessage = uiState.serverError,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done
-                    ),
-                    modifier = Modifier.testTag("server_url_input")
-                )
-
-                Spacer(Modifier.height(spacing.lg))
-
-                GradientPillButton(
-                    text = "Uji Koneksi & Simpan",
-                    onClick = viewModel::saveAndTestServer,
-                    morphState = if (uiState.serverChecking) ButtonMorphState.Loading else ButtonMorphState.Idle,
-                    modifier = Modifier.testTag("server_save_button")
-                )
-                Spacer(Modifier.height(spacing.base))
-            }
-        }
-    }
-
-    // 3. Account Recovery Sheet (12-word reset password)
+    // 2. Account Recovery Sheet (12-word reset password)
     if (uiState.showRecoverSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -679,7 +604,7 @@ private fun AuthSegmentedTabs(
             .fillMaxWidth()
             .height(48.dp)
             .clip(LNTheme.shapes.pill)
-            .background(colors.elevated.copy(alpha = 0.7f))
+            .background(colors.elevated)
             .border(1.dp, colors.outline, LNTheme.shapes.pill)
             .padding(4.dp)
     ) {

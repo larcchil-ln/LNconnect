@@ -30,6 +30,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.lnconnect.app.R
 import com.lnconnect.app.ui.theme.LNTheme
 import com.lnconnect.app.ui.theme.rememberReducedMotion
 import kotlin.math.PI
@@ -147,11 +151,25 @@ fun AuroraBackground(
                 }
             )
     ) {
+        if (colors.useOceanMistBackdrop) {
+            Image(
+                painter = painterResource(id = R.drawable.lnconnect_ocean_mist_wallpaper),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = if (colors.isDark) 0.34f else 0.26f,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.background.copy(alpha = if (colors.isDark) 0.55f else 0.50f))
+            )
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val activePhase = phaseState.value
             val w = size.width
             val h = size.height
-            val blobAlpha = if (colors.isDark) 0.24f else 0.15f
+            val blobAlpha = if (colors.isDark) 0.22f else 0.08f
 
             // Blob 1: Primary start top-left drifting
             val c1 = Offset(

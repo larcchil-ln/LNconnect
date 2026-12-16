@@ -131,7 +131,7 @@ fun ActiveSessionsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = "Muat ulang",
-                                tint = colors.textSecondary
+                                tint = colors.iconSecondary
                             )
                         }
                     }
@@ -162,7 +162,7 @@ fun ActiveSessionsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Devices,
                                 contentDescription = null,
-                                tint = colors.primaryEnd,
+                                tint = colors.iconPrimary,
                                 modifier = Modifier.size(56.dp)
                             )
                             Spacer(Modifier.height(12.dp))
@@ -200,7 +200,7 @@ fun ActiveSessionsScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.PhoneAndroid,
                                                 contentDescription = null,
-                                                tint = if (session.isCurrent) colors.online else colors.primaryEnd
+                                                tint = if (session.isCurrent) colors.online else colors.iconPrimary
                                             )
                                         }
                                         Spacer(Modifier.width(12.dp))

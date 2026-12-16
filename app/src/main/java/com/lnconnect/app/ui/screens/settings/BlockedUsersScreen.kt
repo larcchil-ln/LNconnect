@@ -113,7 +113,7 @@ fun BlockedUsersScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = "Muat ulang",
-                                tint = colors.textSecondary
+                                tint = colors.iconSecondary
                             )
                         }
                     }
@@ -144,7 +144,7 @@ fun BlockedUsersScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Block,
                                 contentDescription = null,
-                                tint = colors.primaryEnd,
+                                tint = colors.iconPrimary,
                                 modifier = Modifier.size(56.dp)
                             )
                             Spacer(Modifier.height(12.dp))

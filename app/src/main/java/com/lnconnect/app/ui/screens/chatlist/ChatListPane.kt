@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
@@ -49,6 +51,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,9 +72,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +116,10 @@ fun ChatListPane(
     val spacing = LNTheme.spacing
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var isSearchExpanded by rememberSaveable { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -112,7 +129,23 @@ fun ChatListPane(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    LaunchedEffect(isSearchExpanded) {
+        if (isSearchExpanded) {
+            searchFocusRequester.requestFocus()
+        }
+    }
+
+    BackHandler(enabled = isSearchExpanded || uiState.searchQuery.isNotEmpty()) {
+        viewModel.onSearchQueryChange("")
+        isSearchExpanded = false
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         // Multi-select contextual action bar OR Search + Socket Pill
         AnimatedVisibility(visible = uiState.selectedIds.isNotEmpty()) {
             Surface(
@@ -142,13 +175,13 @@ fun ChatListPane(
                     }
                     Row {
                         IconButton(onClick = viewModel::batchPinSelected) {
-                            Icon(Icons.Rounded.PushPin, contentDescription = "Sematkan", tint = colors.primaryEnd)
+                            Icon(Icons.Rounded.PushPin, contentDescription = "Sematkan", tint = colors.iconPrimary)
                         }
                         IconButton(onClick = viewModel::batchMuteSelected) {
-                            Icon(Icons.Rounded.NotificationsOff, contentDescription = "Bisukan", tint = colors.textSecondary)
+                            Icon(Icons.Rounded.NotificationsOff, contentDescription = "Bisukan", tint = colors.iconSecondary)
                         }
                         IconButton(onClick = viewModel::batchArchiveSelected) {
-                            Icon(Icons.Rounded.Archive, contentDescription = "Arsipkan", tint = colors.textSecondary)
+                            Icon(Icons.Rounded.Archive, contentDescription = "Arsipkan", tint = colors.iconSecondary)
                         }
                         IconButton(onClick = viewModel::batchDeleteSelected) {
                             Icon(Icons.Rounded.Delete, contentDescription = "Hapus", tint = colors.danger)
@@ -158,41 +191,95 @@ fun ChatListPane(
             }
         }
 
-        // Search Bar
-        OutlinedTextField(
-            value = uiState.searchQuery,
-            onValueChange = viewModel::onSearchQueryChange,
-            placeholder = { Text("Cari chat atau pesan...", color = colors.textMuted) },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textSecondary)
-            },
-            trailingIcon = {
-                if (uiState.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Hapus pencarian", tint = colors.textSecondary)
-                    }
-                }
-            },
-            singleLine = true,
-            shape = LNTheme.shapes.pill,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colors.surface.copy(alpha = 0.85f),
-                unfocusedContainerColor = colors.surface.copy(alpha = 0.7f),
-                focusedBorderColor = colors.primaryEnd.copy(alpha = 0.7f),
-                unfocusedBorderColor = colors.outline,
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary
-            ),
+        // Collapsible Search Pill (prevents auto-focus / unwanted keyboard on open)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 640.dp)
                 .padding(horizontal = spacing.base, vertical = spacing.xs)
-                .testTag("chat_search_input")
-        )
+        ) {
+            AnimatedContent(
+                targetState = isSearchExpanded || uiState.searchQuery.isNotEmpty(),
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "chat_search_toggle"
+            ) { expanded ->
+                if (!expanded) {
+                    Surface(
+                        onClick = { isSearchExpanded = true },
+                        shape = LNTheme.shapes.pill,
+                        color = colors.surface,
+                        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
+                        border = BorderStroke(1.dp, colors.outline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("chat_search_trigger")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Buka pencarian chat",
+                                tint = colors.iconPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Cari percakapan atau pesan...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textMuted,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = viewModel::onSearchQueryChange,
+                        placeholder = { Text("Cari chat atau pesan...", color = colors.textMuted) },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.iconPrimary)
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    viewModel.onSearchQueryChange("")
+                                    isSearchExpanded = false
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Tutup pencarian", tint = colors.textSecondary)
+                            }
+                        },
+                        singleLine = true,
+                        shape = LNTheme.shapes.pill,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.surface,
+                            unfocusedContainerColor = colors.surface,
+                            focusedBorderColor = colors.primaryEnd,
+                            unfocusedBorderColor = colors.outline,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester)
+                            .testTag("chat_search_input")
+                    )
+                }
+            }
+        }
 
         // Filter Chips + Group & Starred shortcuts
         androidx.compose.foundation.lazy.LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 640.dp)
                 .padding(vertical = spacing.xs),
             contentPadding = PaddingValues(horizontal = spacing.base),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -210,19 +297,23 @@ fun ChatListPane(
                     selected = selected,
                     onClick = { viewModel.setFilter(filter) },
                     label = {
-                        Text(label, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primaryStart.copy(alpha = 0.24f),
-                        selectedLabelColor = colors.textPrimary,
-                        containerColor = colors.surface.copy(alpha = 0.65f),
+                        selectedContainerColor = colors.primaryStart,
+                        selectedLabelColor = Color.White,
+                        containerColor = colors.surface,
                         labelColor = colors.textSecondary
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = selected,
                         borderColor = colors.outline,
-                        selectedBorderColor = colors.primaryEnd
+                        selectedBorderColor = colors.primaryStart
                     )
                 )
             }
@@ -233,14 +324,14 @@ fun ChatListPane(
                     label = { Text("Grup Baru", style = MaterialTheme.typography.labelMedium) },
                     leadingIcon = {
                         Icon(
-                            imageVector = androidx.compose.material.icons.Icons.Rounded.GroupAdd,
+                            imageVector = Icons.Rounded.GroupAdd,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = colors.primaryEnd
+                            tint = colors.iconPrimary
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = colors.surface.copy(alpha = 0.65f),
+                        containerColor = colors.surface,
                         labelColor = colors.textPrimary
                     ),
                     border = FilterChipDefaults.filterChipBorder(
@@ -258,14 +349,14 @@ fun ChatListPane(
                     label = { Text("Berbintang", style = MaterialTheme.typography.labelMedium) },
                     leadingIcon = {
                         Icon(
-                            imageVector = androidx.compose.material.icons.Icons.Rounded.Star,
+                            imageVector = Icons.Rounded.Star,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = Color(0xFFFFC107)
+                            tint = colors.accent
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = colors.surface.copy(alpha = 0.65f),
+                        containerColor = colors.surface,
                         labelColor = colors.textPrimary
                     ),
                     border = FilterChipDefaults.filterChipBorder(
@@ -325,6 +416,7 @@ fun ChatListPane(
             onRefresh = viewModel::refresh,
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 640.dp)
                 .weight(1f)
         ) {
             AnimatedContent(
@@ -389,19 +481,17 @@ fun ChatListPane(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = spacing.base,
-                        end = spacing.base,
-                        top = spacing.xs,
+                        top = 2.dp,
                         bottom = 110.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    )
                 ) {
-                    items(uiState.chats, key = { it.id }) { chat ->
+                    itemsIndexed(uiState.chats, key = { _, chat -> chat.id }) { index, chat ->
                         Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = AppMotion.standardSpring())) {
                             SwipeableChatRow(
                                 chat = chat,
                                 isSelected = uiState.selectedIds.contains(chat.id),
                                 isMultiSelectActive = uiState.selectedIds.isNotEmpty(),
+                                showDivider = index < uiState.chats.lastIndex || uiState.messageHits.isNotEmpty(),
                                 currentUserId = uiState.currentUserId,
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
@@ -433,33 +523,37 @@ fun ChatListPane(
                             Text(
                                 text = "Pesan Ditemukan",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = colors.primaryEnd,
-                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                                color = colors.iconPrimary,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)
                             )
                         }
-                        items(uiState.messageHits, key = { "hit_${it.id}" }) { hit ->
-                            Surface(
-                                onClick = { onOpenChat(hit.chatId) },
-                                shape = LNTheme.shapes.medium,
-                                color = colors.surface.copy(alpha = 0.85f),
-                                border = BorderStroke(1.dp, colors.outline),
+                        itemsIndexed(uiState.messageHits, key = { _, hit -> "hit_${hit.id}" }) { index, hit ->
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .animateItem()
+                                    .combinedClickable(onClick = { onOpenChat(hit.chatId) })
                             ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
                                             text = hit.title,
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.titleSmall,
                                             color = colors.textPrimary,
+                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
                                             text = TimeFormatters.formatChatListTime(hit.createdAt),
                                             style = MaterialTheme.typography.labelSmall,
@@ -473,6 +567,13 @@ fun ChatListPane(
                                         color = colors.textSecondary,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (index < uiState.messageHits.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        thickness = 0.5.dp,
+                                        color = colors.outline.copy(alpha = if (colors.isDark) 0.35f else 0.45f)
                                     )
                                 }
                             }
@@ -620,6 +721,7 @@ private fun SwipeableChatRow(
     chat: ChatEntity,
     isSelected: Boolean,
     isMultiSelectActive: Boolean,
+    showDivider: Boolean,
     currentUserId: String,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -653,8 +755,8 @@ private fun SwipeableChatRow(
             val dir = dismissState.dismissDirection
             val bgColor by animateColorAsState(
                 targetValue = when (dir) {
-                    SwipeToDismissBoxValue.StartToEnd -> colors.primaryStart.copy(alpha = 0.28f)
-                    SwipeToDismissBoxValue.EndToStart -> colors.warning.copy(alpha = 0.24f)
+                    SwipeToDismissBoxValue.StartToEnd -> colors.primaryStart.copy(alpha = 0.22f)
+                    SwipeToDismissBoxValue.EndToStart -> colors.warning.copy(alpha = 0.20f)
                     SwipeToDismissBoxValue.Settled -> Color.Transparent
                 },
                 animationSpec = tween(160),
@@ -668,7 +770,6 @@ private fun SwipeableChatRow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(LNTheme.shapes.medium)
                     .background(bgColor)
                     .padding(horizontal = 20.dp),
                 contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) {
@@ -686,12 +787,12 @@ private fun SwipeableChatRow(
                         Icon(
                             imageVector = if (chat.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
                             contentDescription = null,
-                            tint = colors.primaryEnd
+                            tint = colors.iconPrimary
                         )
                         Text(
                             text = if (chat.archived) "Buka Arsip" else "Arsipkan",
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.primaryEnd
+                            color = colors.iconPrimary
                         )
                     }
                 } else if (dir == SwipeToDismissBoxValue.EndToStart) {
@@ -715,30 +816,20 @@ private fun SwipeableChatRow(
             }
         }
     ) {
-        val cardColor by animateColorAsState(
-            targetValue = when {
-                isSelected -> colors.primaryStart.copy(alpha = 0.22f)
-                chat.pinned -> colors.elevated.copy(alpha = 0.92f)
-                else -> colors.surface.copy(alpha = 0.88f)
+        val rowBgColor by animateColorAsState(
+            targetValue = if (isSelected) {
+                colors.primaryStart.copy(alpha = if (colors.isDark) 0.20f else 0.11f)
+            } else {
+                Color.Transparent
             },
             animationSpec = tween(180),
             label = "chat_row_bg"
         )
-        val borderColor by animateColorAsState(
-            targetValue = if (isSelected) colors.primaryEnd else colors.outline,
-            animationSpec = tween(180),
-            label = "chat_row_border"
-        )
-        Surface(
-            shape = LNTheme.shapes.medium,
-            color = cardColor,
-            border = BorderStroke(
-                width = if (isSelected) 1.5.dp else 1.dp,
-                color = borderColor
-            ),
+
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(LNTheme.shapes.medium)
+                .background(rowBgColor)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick
@@ -748,7 +839,7 @@ private fun SwipeableChatRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 with(sharedTransitionScope) {
@@ -764,78 +855,56 @@ private fun SwipeableChatRow(
                     )
                 }
 
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(14.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        Text(
+                            text = chat.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (chat.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = chat.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (chat.pinned) {
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = "Disematkan",
-                                    tint = colors.primaryEnd,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            if (chat.muted) {
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.NotificationsOff,
-                                    contentDescription = "Dibisukan",
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = TimeFormatters.formatChatListTime(chat.lastMessageTime),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (chat.unreadCount > 0) colors.primaryEnd else colors.textMuted
+                            fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (chat.unreadCount > 0) colors.iconPrimary else colors.textMuted
                         )
                     }
 
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
                             if (chat.typingLabel != null) {
-                                TypingDotsIndicator(dotColor = colors.primaryEnd)
+                                TypingDotsIndicator(dotColor = colors.iconPrimary)
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = chat.typingLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.primaryEnd,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.iconPrimary,
                                     fontWeight = FontWeight.Medium,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             } else if (chat.draftText.isNotBlank()) {
                                 Text(
                                     text = "Draf: ${chat.draftText}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = colors.accent,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -847,7 +916,8 @@ private fun SwipeableChatRow(
                                 }
                                 Text(
                                     text = chat.lastMessageText ?: "Belum ada pesan",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (chat.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
                                     color = if (chat.unreadCount > 0) colors.textPrimary else colors.textSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -855,25 +925,57 @@ private fun SwipeableChatRow(
                             }
                         }
 
-                        if (chat.unreadCount > 0) {
+                        if (chat.muted || chat.pinned || chat.unreadCount > 0) {
                             Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.primaryBrush)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                if (chat.muted) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.NotificationsOff,
+                                        contentDescription = "Dibisukan",
+                                        tint = colors.textMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                if (chat.pinned) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = "Disematkan",
+                                        tint = colors.iconSecondary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                if (chat.unreadCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.primaryBrush)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            }
+
+            if (showDivider) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 82.dp, end = 16.dp),
+                    thickness = 0.5.dp,
+                    color = colors.outline.copy(alpha = if (colors.isDark) 0.32f else 0.45f)
+                )
             }
         }
     }

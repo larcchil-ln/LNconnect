@@ -222,7 +222,7 @@ fun HomeScreen(
                                 },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = Color.White,
-                                    selectedTextColor = colors.primaryEnd,
+                                    selectedTextColor = colors.iconPrimary,
                                     indicatorColor = colors.primaryStart,
                                     unselectedIconColor = colors.textSecondary,
                                     unselectedTextColor = colors.textSecondary
@@ -311,7 +311,7 @@ fun HomeScreen(
                                         Text(
                                             text = "@${user.username}",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = colors.primaryEnd
+                                            color = colors.iconSecondary
                                         )
                                     }
                                 }
@@ -431,7 +431,8 @@ private fun ConnectionStatusPill(socketState: SocketState) {
 
     Surface(
         shape = LNTheme.shapes.pill,
-        color = colors.elevated.copy(alpha = 0.85f),
+        color = if (colors.isDark) colors.elevated.copy(alpha = 0.88f) else colors.surface,
+        shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(1.dp, colors.outline)
     ) {
         Row(
@@ -484,11 +485,15 @@ private fun FloatingPillBottomBar(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .border(1.dp, colors.glassHighlightBrush, LNTheme.shapes.pill),
+                .border(
+                    width = 1.dp,
+                    color = if (colors.isDark) colors.outlineStrong else colors.outlineStrong,
+                    shape = LNTheme.shapes.pill
+                ),
             shape = LNTheme.shapes.pill,
             color = colors.glassBackground,
-            tonalElevation = 8.dp,
-            shadowElevation = if (colors.isDark) 18.dp else 10.dp
+            tonalElevation = if (colors.isDark) 6.dp else 0.dp,
+            shadowElevation = if (colors.isDark) 18.dp else 8.dp
         ) {
             BoxWithConstraints(
                 modifier = Modifier

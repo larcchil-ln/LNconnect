@@ -190,8 +190,7 @@ class AuthViewModel @Inject constructor(
         if (state.serverBaseUrl.isBlank()) {
             _uiState.update {
                 it.copy(
-                    showServerSheet = true,
-                    formError = "Hubungkan ke server Worker terlebih dahulu."
+                    formError = "Layanan sedang tidak tersedia. Coba beberapa saat lagi."
                 )
             }
             return
@@ -266,8 +265,7 @@ class AuthViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 buttonState = ButtonMorphState.Idle,
-                formError = error.message,
-                showServerSheet = if (error.isServerMissing) true else it.showServerSheet
+                formError = error.message
             )
         }
     }

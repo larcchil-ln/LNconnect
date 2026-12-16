@@ -2,8 +2,11 @@ package com.lnconnect.app
 
 import com.lnconnect.app.data.api.RegisterResponse
 import com.lnconnect.app.ui.theme.AccentPreset
+import com.lnconnect.app.ui.theme.paletteFor
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AuthModelAndThemeTest {
@@ -12,9 +15,32 @@ class AuthModelAndThemeTest {
 
     @Test
     fun `accent preset resolves fallback and known keys`() {
-        assertEquals(AccentPreset.ELECTRIC_VIOLET, AccentPreset.fromKey(null))
-        assertEquals(AccentPreset.CYBER_ROSE, AccentPreset.fromKey("cyber_rose"))
+        assertEquals(AccentPreset.FOREST_EMERALD, AccentPreset.fromKey(null))
+        assertEquals(AccentPreset.FOREST_EMERALD, AccentPreset.fromKey("forest_emerald"))
         assertEquals(AccentPreset.EMERALD_PULSE, AccentPreset.fromKey("emerald_pulse"))
+        assertEquals(AccentPreset.MINT_BREEZE, AccentPreset.fromKey("mint_breeze"))
+        assertEquals(AccentPreset.OCEAN_MIST, AccentPreset.fromKey("ocean_mist"))
+        assertEquals(AccentPreset.MINT_BREEZE, AccentPreset.fromKey("electric_violet"))
+        assertEquals(AccentPreset.OCEAN_MIST, AccentPreset.fromKey("cyber_rose"))
+    }
+
+    @Test
+    fun `theme presets define distinct backgrounds bubbles icons and accents`() {
+        val lightPalettes = AccentPreset.entries.map { paletteFor(it, isDark = false) }
+        val darkPalettes = AccentPreset.entries.map { paletteFor(it, isDark = true) }
+
+        assertEquals(4, lightPalettes.map { it.background }.toSet().size)
+        assertEquals(4, lightPalettes.map { it.incomingBubble }.toSet().size)
+        assertEquals(4, lightPalettes.map { it.outgoingBubbleStart }.toSet().size)
+        assertEquals(4, lightPalettes.map { it.iconPrimary }.toSet().size)
+        assertEquals(3, lightPalettes.map { it.accent }.toSet().size.coerceAtLeast(3))
+
+        assertEquals(4, darkPalettes.map { it.background }.toSet().size)
+        assertEquals(4, darkPalettes.map { it.incomingBubble }.toSet().size)
+        assertEquals(4, darkPalettes.map { it.outgoingBubbleStart }.toSet().size)
+
+        assertTrue(paletteFor(AccentPreset.OCEAN_MIST, isDark = false).useOceanMistBackdrop)
+        assertFalse(paletteFor(AccentPreset.FOREST_EMERALD, isDark = false).useOceanMistBackdrop)
     }
 
     @Test

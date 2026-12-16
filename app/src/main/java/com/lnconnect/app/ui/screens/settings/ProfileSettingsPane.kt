@@ -12,6 +12,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,15 +29,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
@@ -62,15 +67,17 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.lnconnect.app.BuildConfig
+import com.lnconnect.app.R
 import com.lnconnect.app.ui.components.GlassCard
 import com.lnconnect.app.ui.components.UserAvatar
 import com.lnconnect.app.ui.screens.home.HomeUiState
@@ -78,6 +85,7 @@ import com.lnconnect.app.ui.theme.AccentPreset
 import com.lnconnect.app.ui.theme.AppMotion
 import com.lnconnect.app.ui.theme.LNTheme
 import com.lnconnect.app.ui.theme.ThemeMode
+import com.lnconnect.app.ui.theme.paletteFor
 
 @Composable
 fun ProfileSettingsPane(
@@ -100,7 +108,6 @@ fun ProfileSettingsPane(
     val user = uiState.user
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
-    var showServerDialog by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
     var hasNotifPermission by remember {
@@ -173,7 +180,7 @@ fun ProfileSettingsPane(
                                 .align(Alignment.BottomEnd)
                                 .size(22.dp)
                                 .clip(CircleShape)
-                                .background(colors.primaryEnd)
+                                .background(colors.iconPrimary)
                                 .border(2.dp, colors.surface, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -200,7 +207,7 @@ fun ProfileSettingsPane(
                     Text(
                         text = "@${user?.username ?: "unknown"}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = colors.primaryEnd
+                        color = colors.iconSecondary
                     )
                     val bioText = user?.bio?.takeIf { it.isNotBlank() } ?: "Ketuk ikon pensil untuk menambahkan bio"
                     Text(
@@ -219,7 +226,7 @@ fun ProfileSettingsPane(
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "Edit profil",
-                        tint = colors.primaryEnd
+                        tint = colors.iconPrimary
                     )
                 }
             }
@@ -358,18 +365,18 @@ fun ProfileSettingsPane(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        ThemeMode.DARK to "Gelap",
-                        ThemeMode.LIGHT to "Terang",
-                        ThemeMode.SYSTEM to "Sistem"
-                    ).forEach { (mode, label) ->
+                        Triple(ThemeMode.LIGHT, "Terang", Icons.Rounded.LightMode),
+                        Triple(ThemeMode.DARK, "Gelap", Icons.Rounded.DarkMode),
+                        Triple(ThemeMode.SYSTEM, "Sistem", Icons.Rounded.BrightnessAuto)
+                    ).forEach { (mode, label, modeIcon) ->
                         val selected = uiState.themeMode == mode
                         val chipBg by animateColorAsState(
-                            targetValue = if (selected) colors.primaryStart.copy(alpha = 0.22f) else colors.elevated,
+                            targetValue = if (selected) colors.primaryStart else colors.elevated,
                             animationSpec = tween(200),
                             label = "theme_chip_bg_${mode.name}"
                         )
                         val chipBorder by animateColorAsState(
-                            targetValue = if (selected) colors.primaryEnd else colors.outline,
+                            targetValue = if (selected) colors.primaryStart else colors.outline,
                             animationSpec = tween(200),
                             label = "theme_chip_border_${mode.name}"
                         )
@@ -381,12 +388,24 @@ fun ProfileSettingsPane(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
+                                .testTag("theme_mode_${mode.name.lowercase()}")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = modeIcon,
+                                    contentDescription = null,
+                                    tint = if (selected) Color.White else colors.iconSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) colors.textPrimary else colors.textSecondary
+                                    color = if (selected) Color.White else colors.textSecondary
                                 )
                             }
                         }
@@ -394,42 +413,152 @@ fun ProfileSettingsPane(
                 }
 
                 Text(
-                    text = "Warna Aksen",
+                    text = "Palet Tema",
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.textSecondary
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AccentPreset.entries.forEach { preset ->
-                        val selected = uiState.accentPreset == preset
-                        val circleScale by animateFloatAsState(
-                            targetValue = if (selected) 1.08f else 0.96f,
-                            animationSpec = AppMotion.snappySpring(),
-                            label = "accent_scale_${preset.key}"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .scale(circleScale)
-                                .clip(CircleShape)
-                                .background(Brush.linearGradient(listOf(preset.start, preset.end)))
-                                .border(
-                                    width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) Color.White else colors.outline,
-                                    shape = CircleShape
-                                )
-                                .clickable { onSelectAccent(preset) },
-                            contentAlignment = Alignment.Center
+                val presetRows = remember { AccentPreset.entries.chunked(2) }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    presetRows.forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = preset.label,
-                                    tint = Color.White
+                            rowPresets.forEach { preset ->
+                                val selected = uiState.accentPreset == preset
+                                val previewPalette = remember(preset, colors.isDark) {
+                                    paletteFor(preset, isDark = colors.isDark)
+                                }
+                                val cardScale by animateFloatAsState(
+                                    targetValue = if (selected) 1.015f else 1f,
+                                    animationSpec = AppMotion.snappySpring(),
+                                    label = "theme_card_scale_${preset.key}"
                                 )
+
+                                Surface(
+                                    onClick = { onSelectAccent(preset) },
+                                    shape = LNTheme.shapes.medium,
+                                    color = previewPalette.surface,
+                                    border = BorderStroke(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) previewPalette.iconPrimary else colors.outline
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .scale(cardScale)
+                                        .testTag("theme_preset_${preset.key}")
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        // Mini theme preview: background/wallpaper + distinct bubbles + accent check
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(62.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(previewPalette.background)
+                                                .border(0.75.dp, previewPalette.outline, RoundedCornerShape(10.dp))
+                                        ) {
+                                            if (preset.usesWallpaperBackdrop) {
+                                                Image(
+                                                    painter = painterResource(id = R.drawable.lnconnect_ocean_mist_wallpaper),
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(
+                                                            previewPalette.background.copy(
+                                                                alpha = if (colors.isDark) 0.28f else 0.14f
+                                                            )
+                                                        )
+                                                )
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(8.dp),
+                                                verticalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                // Incoming bubble preview
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(0.58f)
+                                                        .height(14.dp)
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(previewPalette.incomingBubble)
+                                                        .border(
+                                                            0.6.dp,
+                                                            previewPalette.incomingBubbleBorder,
+                                                            RoundedCornerShape(7.dp)
+                                                        )
+                                                )
+                                                // Outgoing bubble preview
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.End)
+                                                        .fillMaxWidth(0.64f)
+                                                        .height(14.dp)
+                                                        .clip(RoundedCornerShape(7.dp))
+                                                        .background(previewPalette.outgoingBubbleBrush)
+                                                )
+                                            }
+
+                                            if (selected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(5.dp)
+                                                        .size(20.dp)
+                                                        .clip(CircleShape)
+                                                        .background(previewPalette.iconPrimary),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = "${preset.label} dipilih",
+                                                        tint = if (colors.isDark) Color(0xFF042019) else Color.White,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(Modifier.height(8.dp))
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        Brush.linearGradient(listOf(preset.start, preset.accent))
+                                                    )
+                                            )
+                                            Text(
+                                                text = preset.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = if (selected) previewPalette.iconPrimary else colors.textPrimary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = preset.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.textMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -459,29 +588,6 @@ fun ProfileSettingsPane(
                         )
                     }
                 }
-            }
-        }
-
-        // Server & App Info
-        GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Server & Aplikasi",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary
-                )
-                SettingsNavRow(
-                    icon = Icons.Rounded.CloudDone,
-                    title = "URL Backend Cloudflare",
-                    subtitle = uiState.serverBaseUrl.ifBlank { "Belum dikonfigurasi" },
-                    onClick = { showServerDialog = true },
-                    testTag = "settings_server_row"
-                )
-                Text(
-                    text = "LNConnect v${BuildConfig.VERSION_NAME} • Cloudflare Workers, D1, R2, Durable Objects & TURN",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textMuted
-                )
             }
         }
 
@@ -552,47 +658,6 @@ fun ProfileSettingsPane(
         )
     }
 
-    if (showServerDialog) {
-        var draftUrl by remember(uiState.serverBaseUrl) { mutableStateOf(uiState.serverBaseUrl) }
-        AlertDialog(
-            onDismissRequest = { showServerDialog = false },
-            title = { Text("Ubah URL Server") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Masukkan URL HTTPS Cloudflare Worker Anda:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                    OutlinedTextField(
-                        value = draftUrl,
-                        onValueChange = { draftUrl = it },
-                        placeholder = { Text("https://lnconnect.akun.workers.dev") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !settingsState.isBusy,
-                    onClick = {
-                        settingsViewModel.updateServerUrl(draftUrl) {
-                            showServerDialog = false
-                        }
-                    }
-                ) {
-                    Text("Uji & Simpan")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showServerDialog = false }) {
-                    Text("Batal")
-                }
-            }
-        )
-    }
-
     if (showLogoutConfirm) {
         AlertDialog(
             onDismissRequest = { showLogoutConfirm = false },
@@ -639,13 +704,13 @@ private fun SettingsNavRow(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(colors.primaryStart.copy(alpha = 0.16f)),
+                .background(colors.iconPrimary.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = colors.primaryEnd,
+                tint = colors.iconPrimary,
                 modifier = Modifier.size(20.dp)
             )
         }

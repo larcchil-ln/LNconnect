@@ -162,7 +162,7 @@ fun CreateGroupSheet(
                                 Icon(
                                     imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                                     contentDescription = null,
-                                    tint = if (selected) colors.primaryEnd else colors.textMuted
+                                    tint = if (selected) colors.iconPrimary else colors.textMuted
                                 )
                             }
                         }
@@ -243,7 +243,7 @@ fun GroupInfoSheet(
                                 .align(Alignment.BottomEnd)
                                 .size(22.dp)
                                 .clip(CircleShape)
-                                .background(colors.primaryEnd),
+                                .background(colors.iconPrimary),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Rounded.CameraAlt, contentDescription = "Ganti foto grup", tint = Color.White, modifier = Modifier.size(12.dp))
@@ -294,7 +294,7 @@ fun GroupInfoSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = colors.primaryEnd)
+                        Icon(Icons.Rounded.Timer, contentDescription = null, tint = colors.iconPrimary)
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Pesan Sementara", style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
                             val label = when (detail.disappearingSec) {
@@ -312,7 +312,7 @@ fun GroupInfoSheet(
                     value = memberSearchQuery,
                     onValueChange = onSearchMemberChange,
                     placeholder = { Text("Tambah anggota (@username)...", color = colors.textMuted) },
-                    leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = colors.primaryEnd) },
+                    leadingIcon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = colors.iconPrimary) },
                     singleLine = true,
                     shape = LNTheme.shapes.pill,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -401,7 +401,7 @@ fun GroupInfoSheet(
                             }
                             if (isAdmin && member.id != currentUserId) {
                                 IconButton(onClick = { onToggleAdmin(member.id, member.role) }) {
-                                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = "Ubah peran", tint = colors.primaryEnd)
+                                    Icon(Icons.Rounded.AdminPanelSettings, contentDescription = "Ubah peran", tint = colors.iconPrimary)
                                 }
                                 IconButton(onClick = { onKickMember(member.id) }) {
                                     Icon(Icons.Rounded.PersonRemove, contentDescription = "Keluarkan", tint = colors.danger)

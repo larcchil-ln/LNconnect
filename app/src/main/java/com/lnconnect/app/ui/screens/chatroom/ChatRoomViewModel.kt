@@ -17,6 +17,9 @@ import com.lnconnect.app.data.db.MessageEntity
 import com.lnconnect.app.data.local.CryptoTokenStore
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.PreparedMedia
+import com.lnconnect.app.data.media.StickerItem
+import com.lnconnect.app.data.media.StickerShape
+import com.lnconnect.app.data.media.StickerStore
 import com.lnconnect.app.data.media.VoiceAudioPlayer
 import com.lnconnect.app.data.media.VoicePlaybackState
 import com.lnconnect.app.data.media.VoiceRecordState
@@ -93,12 +96,16 @@ class ChatRoomViewModel @Inject constructor(
     private val groupStatusRepository: GroupStatusRepository,
     private val tokenStore: CryptoTokenStore,
     private val mediaHelper: MediaHelper,
+    private val stickerStore: StickerStore,
     private val voiceRecorder: VoiceRecorder,
     private val voiceAudioPlayer: VoiceAudioPlayer,
     private val callManager: CallManager
 ) : ViewModel() {
 
     val chatId: String = savedStateHandle["chatId"] ?: ""
+
+    val builtInStickers: StateFlow<List<StickerItem>> = stickerStore.builtInStickers
+    val customStickers: StateFlow<List<StickerItem>> = stickerStore.customStickers
 
     private val inputTextFlow = MutableStateFlow("")
     private val replyToFlow = MutableStateFlow<MessageEntity?>(null)
@@ -149,6 +156,7 @@ class ChatRoomViewModel @Inject constructor(
             }
 
             chatRepository.setOpenChat(chatId)
+            stickerStore.ensureInitialized()
             syncInitial()
             loadScheduledMessages()
         }
@@ -697,17 +705,23 @@ class ChatRoomViewModel @Inject constructor(
         }
     }
 
-    fun onCameraCaptured(path: String, isVideo: Boolean) {
+    fun onCameraCaptured(path: String, isVideo: Boolean, isVideoNote: Boolean = false) {
         val file = File(path)
         if (!file.exists()) return
         viewModelScope.launch {
             localFlagsFlow.update { it.copy(isPreparingMedia = true) }
             runCatching {
                 if (isVideo) {
+                    var width = 0
+                    var height = 0
                     var durationMs = 0L
                     val retriever = MediaMetadataRetriever()
                     runCatching {
                         retriever.setDataSource(file.absolutePath)
+                        width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                            ?.toIntOrNull() ?: 0
+                        height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                            ?.toIntOrNull() ?: 0
                         durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                             ?.toLongOrNull() ?: 0L
                     }
@@ -718,10 +732,13 @@ class ChatRoomViewModel @Inject constructor(
                             file = file,
                             mime = "video/mp4",
                             meta = MediaMeta(
+                                width = width,
+                                height = height,
                                 durationMs = durationMs,
                                 size = file.length(),
                                 mime = "video/mp4",
-                                fileName = file.name
+                                fileName = file.name,
+                                isVideoNote = isVideoNote
                             )
                         )
                     )
@@ -741,6 +758,103 @@ class ChatRoomViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    fun sendSticker(sticker: StickerItem) {
+        val reply = replyToFlow.value
+        replyToFlow.value = null
+        viewModelScope.launch {
+            runCatching {
+                val prepared = stickerStore.prepareStickerForSend(sticker)
+                chatRepository.sendMediaMessage(
+                    chatId = chatId,
+                    type = "image",
+                    prepared = prepared,
+                    caption = "",
+                    viewOnce = false,
+                    replyTo = reply
+                )
+            }.onFailure { err ->
+                localFlagsFlow.update {
+                    it.copy(snackbarMessage = err.message ?: "Gagal mengirim stiker.")
+                }
+            }
+        }
+    }
+
+    fun importStickerImage(uri: Uri) {
+        viewModelScope.launch {
+            runCatching { stickerStore.importStickerImage(uri) }
+                .onSuccess {
+                    localFlagsFlow.update { it.copy(snackbarMessage = "Stiker ditambahkan ke Koleksi Saya") }
+                }
+                .onFailure { err ->
+                    localFlagsFlow.update { it.copy(snackbarMessage = err.message ?: "Gagal mengimpor stiker.") }
+                }
+        }
+    }
+
+    fun importStickerZip(uri: Uri) {
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(isPreparingMedia = true) }
+            runCatching { stickerStore.importStickersFromZip(uri) }
+                .onSuccess { count ->
+                    localFlagsFlow.update {
+                        it.copy(
+                            isPreparingMedia = false,
+                            snackbarMessage = if (count > 0) "$count stiker diimpor dari ZIP"
+                            else "Tidak ada file gambar stiker di dalam ZIP"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    localFlagsFlow.update {
+                        it.copy(
+                            isPreparingMedia = false,
+                            snackbarMessage = err.message ?: "Gagal mengimpor paket ZIP."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun createCustomSticker(
+        sourceUri: Uri,
+        caption: String,
+        shape: StickerShape,
+        accentColorArgb: Int,
+        sendImmediately: Boolean
+    ) {
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(isPreparingMedia = true) }
+            runCatching {
+                stickerStore.createCustomSticker(sourceUri, caption, shape, accentColorArgb)
+            }.onSuccess { sticker ->
+                localFlagsFlow.update {
+                    it.copy(
+                        isPreparingMedia = false,
+                        snackbarMessage = "Stiker baru tersimpan di Koleksi Saya"
+                    )
+                }
+                if (sendImmediately) {
+                    sendSticker(sticker)
+                }
+            }.onFailure { err ->
+                localFlagsFlow.update {
+                    it.copy(
+                        isPreparingMedia = false,
+                        snackbarMessage = err.message ?: "Gagal membuat stiker."
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteCustomSticker(sticker: StickerItem) {
+        viewModelScope.launch {
+            stickerStore.deleteCustomSticker(sticker)
+            localFlagsFlow.update { it.copy(snackbarMessage = "Stiker dihapus dari koleksi") }
         }
     }
 
@@ -849,20 +963,49 @@ class ChatRoomViewModel @Inject constructor(
 
     fun openDocumentMessage(message: MessageEntity) {
         val meta = parseMediaMeta(message.mediaMetaJson)
-        val mime = meta?.mime ?: "application/octet-stream"
+        val fileName = meta?.fileName?.ifBlank { "berkas" } ?: "berkas"
+        val mime = MediaHelper.resolveMimeType(fileName, meta?.mime)
         val local = message.localMediaPath?.let { File(it) }?.takeIf { it.exists() }
         if (local != null) {
-            mediaHelper.openLocalFile(local, mime)
+            val opened = mediaHelper.openLocalFile(local, mime, fileName)
+            if (!opened) {
+                localFlagsFlow.update { it.copy(snackbarMessage = "Tidak ada aplikasi untuk membuka $fileName") }
+            }
             return
         }
         val key = message.mediaKey ?: return
         viewModelScope.launch {
-            localFlagsFlow.update { it.copy(snackbarMessage = "Mengunduh dokumen...") }
-            val downloaded = mediaHelper.downloadMediaToCache(key, meta?.fileName)
+            localFlagsFlow.update { it.copy(snackbarMessage = "Menyiapkan $fileName...") }
+            val downloaded = mediaHelper.downloadMediaToCache(key, fileName)
             if (downloaded != null) {
-                mediaHelper.openLocalFile(downloaded, mime)
+                val opened = mediaHelper.openLocalFile(downloaded, mime, fileName)
+                if (!opened) {
+                    localFlagsFlow.update { it.copy(snackbarMessage = "Tidak ada aplikasi untuk membuka $fileName") }
+                }
             } else {
-                localFlagsFlow.update { it.copy(snackbarMessage = "Gagal mengunduh dokumen.") }
+                localFlagsFlow.update { it.copy(snackbarMessage = "Gagal mengunduh berkas.") }
+            }
+        }
+    }
+
+    fun downloadDocumentMessage(message: MessageEntity) {
+        val meta = parseMediaMeta(message.mediaMetaJson)
+        val fileName = meta?.fileName?.ifBlank { "berkas_${System.currentTimeMillis()}" }
+            ?: "berkas_${System.currentTimeMillis()}"
+        val mime = MediaHelper.resolveMimeType(fileName, meta?.mime)
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(snackbarMessage = "Mengunduh $fileName...") }
+            val source = message.localMediaPath?.let { File(it) }?.takeIf { it.exists() }
+                ?: message.mediaKey?.let { mediaHelper.downloadMediaToCache(it, fileName) }
+            if (source == null) {
+                localFlagsFlow.update { it.copy(snackbarMessage = "Berkas tidak tersedia.") }
+                return@launch
+            }
+            val saved = mediaHelper.saveFileToDownloads(source, fileName, mime)
+            localFlagsFlow.update {
+                it.copy(
+                    snackbarMessage = if (saved) "$fileName tersimpan di Unduhan" else "Gagal menyimpan berkas."
+                )
             }
         }
     }

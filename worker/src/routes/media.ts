@@ -16,7 +16,19 @@ const ALLOWED_MIME_EXT: Record<string, string> = {
   "audio/ogg": "ogg",
   "application/pdf": "pdf",
   "text/plain": "txt",
+  "text/csv": "csv",
+  "application/json": "json",
   "application/zip": "zip",
+  "application/x-zip-compressed": "zip",
+  "application/vnd.android.package-archive": "apk",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-powerpoint": "ppt",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "application/vnd.rar": "rar",
+  "application/x-7z-compressed": "7z",
   "application/octet-stream": "bin"
 };
 

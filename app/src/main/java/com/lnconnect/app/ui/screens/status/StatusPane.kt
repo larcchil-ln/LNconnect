@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -31,9 +32,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Create
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -91,15 +93,21 @@ data class StatusBgPreset(
 )
 
 val StatusBackgroundPresets = listOf(
-    StatusBgPreset("aurora", "Aurora", listOf(Color(0xFF7C5CFF), Color(0xFF00D4FF))),
-    StatusBgPreset("rose", "Senja", listOf(Color(0xFFFF5CA8), Color(0xFF7C5CFF))),
-    StatusBgPreset("ocean", "Samudra", listOf(Color(0xFF00B4D8), Color(0xFF2EE6A6))),
-    StatusBgPreset("sunset", "Hangat", listOf(Color(0xFFFF7B54), Color(0xFFFF5CA8))),
-    StatusBgPreset("emerald", "Zamrud", listOf(Color(0xFF11998E), Color(0xFF38EF7D)))
+    StatusBgPreset("forest", "Forest", listOf(Color(0xFF05382A), Color(0xFF0F6B4E))),
+    StatusBgPreset("emerald", "Emerald", listOf(Color(0xFF047857), Color(0xFF10B981))),
+    StatusBgPreset("mint", "Mint", listOf(Color(0xFF0A6C63), Color(0xFF2DD4BF))),
+    StatusBgPreset("deep_teal", "Deep Teal", listOf(Color(0xFF032326), Color(0xFF0D5B62))),
+    StatusBgPreset("ocean_mist", "Ocean Mist", listOf(Color(0xFF063B40), Color(0xFF4FD1C5)))
 )
 
 fun statusBrushForKey(key: String?): Brush {
-    val preset = StatusBackgroundPresets.firstOrNull { it.key == key } ?: StatusBackgroundPresets.first()
+    val normalized = when (key) {
+        "ocean" -> "ocean_mist"
+        "aurora" -> "mint"
+        "rose" -> "deep_teal"
+        else -> key
+    }
+    val preset = StatusBackgroundPresets.firstOrNull { it.key == normalized } ?: StatusBackgroundPresets.first()
     return Brush.linearGradient(preset.colors)
 }
 
@@ -142,16 +150,23 @@ fun StatusPane(
         }
     }
 
-    PullToRefreshBox(
-        isRefreshing = uiState.isRefreshing,
-        onRefresh = { viewModel.loadStatuses(isRefresh = true) },
-        modifier = Modifier.fillMaxSize()
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = spacing.base, vertical = spacing.sm),
-            verticalArrangement = Arrangement.spacedBy(spacing.md)
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = { viewModel.loadStatuses(isRefresh = true) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .fillMaxSize()
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = spacing.base, vertical = spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(spacing.md)
+            ) {
             item(key = "my_status_card") {
                 val myGroup = uiState.myGroup
                 val user = uiState.currentUser
@@ -219,14 +234,14 @@ fun StatusPane(
                                 Icon(
                                     imageVector = Icons.Rounded.Create,
                                     contentDescription = null,
-                                    tint = colors.primaryEnd,
+                                    tint = colors.iconPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text("Tulis Teks", color = colors.textPrimary)
                             }
 
-                            FilledTonalButton(
+                            Button(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     mediaPicker.launch(
@@ -234,6 +249,10 @@ fun StatusPane(
                                     )
                                 },
                                 shape = LNTheme.shapes.pill,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primaryStart,
+                                    contentColor = Color.White
+                                ),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -242,7 +261,7 @@ fun StatusPane(
                                 Icon(
                                     imageVector = Icons.Rounded.PhotoLibrary,
                                     contentDescription = null,
-                                    tint = colors.primaryStart,
+                                    tint = Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
@@ -371,6 +390,7 @@ fun StatusPane(
 
             item { Spacer(Modifier.height(92.dp)) }
         }
+        }
     }
 
     if (uiState.showTextComposer) {
@@ -399,8 +419,9 @@ private fun StatusGroupRow(
     val colors = LNTheme.colors
     Surface(
         onClick = onClick,
-        color = colors.surface.copy(alpha = 0.72f),
+        color = colors.surface,
         shape = LNTheme.shapes.medium,
+        shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
         border = BorderStroke(1.dp, colors.outline),
         modifier = Modifier
             .fillMaxWidth()
@@ -479,7 +500,7 @@ fun StatusRingAvatar(
                     .align(Alignment.BottomEnd)
                     .size(20.dp)
                     .clip(CircleShape)
-                    .background(colors.primaryEnd)
+                    .background(colors.iconPrimary)
                     .border(2.dp, colors.surface, CircleShape),
                 contentAlignment = Alignment.Center
             ) {

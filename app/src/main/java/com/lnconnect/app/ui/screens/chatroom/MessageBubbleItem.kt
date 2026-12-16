@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -51,10 +51,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.lnconnect.app.data.api.MediaMeta
 import com.lnconnect.app.data.api.ReactionSummaryDto
 import com.lnconnect.app.data.db.MessageDeliveryStatus
 import com.lnconnect.app.data.db.MessageEntity
+import com.lnconnect.app.data.media.LinkPreviewData
+import com.lnconnect.app.data.media.LinkPreviewHelper
+import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.VoicePlaybackState
 import com.lnconnect.app.ui.components.ChatBubbleContainer
 import com.lnconnect.app.ui.components.MessageStatusTick
@@ -62,6 +66,7 @@ import com.lnconnect.app.ui.components.TimeFormatters
 import com.lnconnect.app.ui.theme.AppMotion
 import com.lnconnect.app.ui.theme.LNTheme
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -86,7 +91,10 @@ fun SwipeToReplyBubble(
     onToggleVoice: (MessageEntity) -> Unit,
     onSeekVoice: (String, Float) -> Unit,
     onCycleSpeed: () -> Unit,
-    onOpenDocument: (MessageEntity) -> Unit
+    onOpenDocument: (MessageEntity) -> Unit,
+    onDownloadDocument: (MessageEntity) -> Unit,
+    onOpenWebLink: (String) -> Unit,
+    onPlayVideoLink: (LinkPreviewData) -> Unit
 ) {
     val colors = LNTheme.colors
     val scope = rememberCoroutineScope()
@@ -98,6 +106,9 @@ fun SwipeToReplyBubble(
         animationSpec = tween(260),
         label = "msg_highlight"
     )
+
+    val isSticker = message.type == "image" && meta?.isSticker == true && message.deletedAt == null
+    val isFailed = message.status == MessageDeliveryStatus.FAILED.name
 
     Box(
         modifier = Modifier
@@ -129,7 +140,7 @@ fun SwipeToReplyBubble(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.Reply,
                 contentDescription = null,
-                tint = colors.primaryEnd.copy(alpha = (dragOffset.value / 92f).coerceIn(0f, 1f)),
+                tint = colors.iconPrimary.copy(alpha = (dragOffset.value / 92f).coerceIn(0f, 1f)),
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 12.dp)
@@ -143,150 +154,250 @@ fun SwipeToReplyBubble(
                 .offset { IntOffset(dragOffset.value.roundToInt(), 0) },
             horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
         ) {
-            val isFailed = message.status == MessageDeliveryStatus.FAILED.name
-            ChatBubbleContainer(
-                isOutgoing = isOutgoing,
-                showTail = showTail,
-                isGroupedTop = isGroupedTop,
-                isGroupedBottom = isGroupedBottom,
-                modifier = Modifier
-                    .widthIn(max = 310.dp)
-                    .combinedClickable(
-                        onClick = { if (isFailed) onRetryFailed() },
-                        onLongClick = onLongPress
-                    )
-                    .testTag("message_bubble_${message.id}")
-            ) {
-                Column {
-                    if (isGroupChat && !isOutgoing && !isGroupedTop) {
-                        Text(
-                            text = message.senderName,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.primaryEnd,
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
-                    }
+            if (isSticker) {
+                // True borderless sticker rendering directly on wallpaper (no bubble container)
+                val stickerModel: Any? = when {
+                    !message.localMediaPath.isNullOrBlank() && File(message.localMediaPath).exists() ->
+                        File(message.localMediaPath)
+                    !message.mediaKey.isNullOrBlank() ->
+                        MediaHelper.buildMediaRequestUrl(message.mediaKey)
+                    else -> null
+                }
 
-                    if (message.forwarded) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(bottom = 3.dp)
+                Column(
+                    horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .combinedClickable(
+                            onClick = { if (isFailed) onRetryFailed() },
+                            onLongClick = onLongPress
+                        )
+                        .testTag("sticker_bubble_${message.id}")
+                ) {
+                    if (isGroupChat && !isOutgoing && !isGroupedTop) {
+                        Surface(
+                            color = colors.surface.copy(alpha = 0.85f),
+                            shape = LNTheme.shapes.pill,
+                            modifier = Modifier.padding(bottom = 4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Forward,
-                                contentDescription = null,
-                                tint = if (isOutgoing) Color.White.copy(alpha = 0.78f) else colors.textMuted,
-                                modifier = Modifier.size(13.dp)
-                            )
                             Text(
-                                text = "Diteruskan",
+                                text = message.senderName,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontStyle = FontStyle.Italic,
-                                color = if (isOutgoing) Color.White.copy(alpha = 0.78f) else colors.textMuted
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.iconSecondary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }
 
-                    if (message.replyToId != null && !message.replyToBody.isNullOrBlank()) {
-                        Surface(
-                            color = if (isOutgoing) Color.Black.copy(alpha = 0.2f) else colors.surface.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 6.dp)
-                                .clickable { onClickReplyQuote(message.replyToId) }
+                    if (stickerModel != null) {
+                        AsyncImage(
+                            model = stickerModel,
+                            contentDescription = "Stiker",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(152.dp)
+                        )
+                    }
+
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.42f),
+                        shape = LNTheme.shapes.pill,
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                Text(
-                                    text = message.replyToSender ?: "Pesan",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isOutgoing) Color.White else colors.primaryEnd,
-                                    fontWeight = FontWeight.SemiBold
+                            if (message.isStarred) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = "Berbintang",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(11.dp)
                                 )
+                            }
+                            if (isFailed) {
                                 Text(
-                                    text = message.replyToBody,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else colors.textSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "Ketuk ulangi • ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFCA5A5)
+                                )
+                            }
+                            Text(
+                                text = TimeFormatters.formatBubbleTime(message.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                            if (isOutgoing) {
+                                MessageStatusTick(
+                                    statusName = message.status,
+                                    onOutgoingBubble = true
                                 )
                             }
                         }
                     }
-
-                    if (message.type != "text") {
-                        MessageMediaContent(
-                            message = message,
-                            meta = meta,
-                            isOutgoing = isOutgoing,
-                            playbackState = playbackState,
-                            onOpenImage = onOpenMedia,
-                            onOpenVideo = onOpenMedia,
-                            onToggleVoice = onToggleVoice,
-                            onSeekVoice = onSeekVoice,
-                            onCycleSpeed = onCycleSpeed,
-                            onOpenDocument = onOpenDocument
+                }
+            } else {
+                ChatBubbleContainer(
+                    isOutgoing = isOutgoing,
+                    showTail = showTail,
+                    isGroupedTop = isGroupedTop,
+                    isGroupedBottom = isGroupedBottom,
+                    modifier = Modifier
+                        .widthIn(max = 310.dp)
+                        .combinedClickable(
+                            onClick = { if (isFailed) onRetryFailed() },
+                            onLongClick = onLongPress
                         )
-                    }
-
-                    if (message.body.isNotBlank()) {
-                        Text(
-                            text = message.body,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (isOutgoing) Color.White else colors.textPrimary
-                        )
-                    }
-
-                    Spacer(Modifier.height(3.dp))
-
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (message.isPinned) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Disematkan",
-                                tint = if (isOutgoing) Color.White.copy(alpha = 0.8f) else colors.primaryEnd,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                        if (message.isStarred) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = "Berbintang",
-                                tint = Color(0xFFFFD54F),
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                        if (message.editedAt != null) {
+                        .testTag("message_bubble_${message.id}")
+                ) {
+                    Column {
+                        if (isGroupChat && !isOutgoing && !isGroupedTop) {
                             Text(
-                                text = "diedit",
+                                text = message.senderName,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontStyle = FontStyle.Italic,
-                                color = if (isOutgoing) Color.White.copy(alpha = 0.72f) else colors.textMuted
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.iconSecondary,
+                                modifier = Modifier.padding(bottom = 2.dp)
                             )
                         }
-                        if (isFailed) {
+
+                        if (message.forwarded) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Forward,
+                                    contentDescription = null,
+                                    tint = if (isOutgoing) Color.White.copy(alpha = 0.78f) else colors.textMuted,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Diteruskan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontStyle = FontStyle.Italic,
+                                    color = if (isOutgoing) Color.White.copy(alpha = 0.78f) else colors.textMuted
+                                )
+                            }
+                        }
+
+                        if (message.replyToId != null && !message.replyToBody.isNullOrBlank()) {
+                            Surface(
+                                color = if (isOutgoing) Color.Black.copy(alpha = 0.2f) else colors.surface.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp)
+                                    .clickable { onClickReplyQuote(message.replyToId) }
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Text(
+                                        text = message.replyToSender ?: "Pesan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isOutgoing) Color.White else colors.primaryEnd,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = message.replyToBody,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else colors.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (message.type != "text") {
+                            MessageMediaContent(
+                                message = message,
+                                meta = meta,
+                                isOutgoing = isOutgoing,
+                                playbackState = playbackState,
+                                onOpenImage = onOpenMedia,
+                                onOpenVideo = onOpenMedia,
+                                onToggleVoice = onToggleVoice,
+                                onSeekVoice = onSeekVoice,
+                                onCycleSpeed = onCycleSpeed,
+                                onOpenDocument = onOpenDocument,
+                                onDownloadDocument = onDownloadDocument
+                            )
+                        }
+
+                        if (message.body.isNotBlank()) {
                             Text(
-                                text = "Ketuk ulangi • ",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.danger
+                                text = message.body,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (isOutgoing) Color.White else colors.textPrimary
                             )
                         }
-                        Text(
-                            text = TimeFormatters.formatBubbleTime(message.createdAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isOutgoing) Color.White.copy(alpha = 0.8f) else colors.textMuted
-                        )
-                        if (isOutgoing) {
-                            MessageStatusTick(
-                                statusName = message.status,
-                                onOutgoingBubble = true
+
+                        val detectedUrl = remember(message.body, message.deletedAt) {
+                            if (message.deletedAt == null && message.body.isNotBlank()) {
+                                LinkPreviewHelper.extractFirstUrl(message.body)
+                            } else null
+                        }
+                        if (detectedUrl != null) {
+                            MessageLinkPreviewCard(
+                                url = detectedUrl,
+                                isOutgoing = isOutgoing,
+                                onOpenWebLink = onOpenWebLink,
+                                onPlayVideoLink = onPlayVideoLink
                             )
+                        }
+
+                        Spacer(Modifier.height(3.dp))
+
+                        Row(
+                            modifier = Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (message.isPinned) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Disematkan",
+                                    tint = if (isOutgoing) Color.White.copy(alpha = 0.8f) else colors.iconSecondary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                            if (message.isStarred) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = "Berbintang",
+                                    tint = if (isOutgoing) Color.White else colors.accent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                            if (message.editedAt != null) {
+                                Text(
+                                    text = "diedit",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontStyle = FontStyle.Italic,
+                                    color = if (isOutgoing) Color.White.copy(alpha = 0.72f) else colors.textMuted
+                                )
+                            }
+                            if (isFailed) {
+                                Text(
+                                    text = "Ketuk ulangi • ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.danger
+                                )
+                            }
+                            Text(
+                                text = TimeFormatters.formatBubbleTime(message.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isOutgoing) Color.White.copy(alpha = 0.8f) else colors.textMuted
+                            )
+                            if (isOutgoing) {
+                                MessageStatusTick(
+                                    statusName = message.status,
+                                    onOutgoingBubble = true
+                                )
+                            }
                         }
                     }
                 }

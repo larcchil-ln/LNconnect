@@ -449,10 +449,17 @@ private fun OnboardingIllustration(
                 // Fast & secure chat bubbles + shield glow
                 val floatY = sin(t) * 6.dp.toPx()
                 drawRoundRect(
-                    color = colors.elevated,
+                    color = colors.surface,
                     topLeft = Offset(cx - 115.dp.toPx() + shift * 0.6f, cy - 58.dp.toPx() - floatY),
                     size = Size(165.dp.toPx(), 64.dp.toPx()),
                     cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                )
+                drawRoundRect(
+                    color = colors.outlineStrong,
+                    topLeft = Offset(cx - 115.dp.toPx() + shift * 0.6f, cy - 58.dp.toPx() - floatY),
+                    size = Size(165.dp.toPx(), 64.dp.toPx()),
+                    cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx())
                 )
                 drawRoundRect(
                     brush = colors.primaryBrush,
@@ -520,10 +527,17 @@ private fun OnboardingIllustration(
             else -> {
                 // Media card + interactive voice waveform bars
                 drawRoundRect(
-                    color = colors.elevated,
+                    color = colors.surface,
                     topLeft = Offset(cx - 105.dp.toPx() + shift * 0.6f, cy - 70.dp.toPx()),
                     size = Size(130.dp.toPx(), 96.dp.toPx()),
                     cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                )
+                drawRoundRect(
+                    color = colors.outlineStrong,
+                    topLeft = Offset(cx - 105.dp.toPx() + shift * 0.6f, cy - 70.dp.toPx()),
+                    size = Size(130.dp.toPx(), 96.dp.toPx()),
+                    cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx())
                 )
                 drawCircle(
                     color = colors.accent,

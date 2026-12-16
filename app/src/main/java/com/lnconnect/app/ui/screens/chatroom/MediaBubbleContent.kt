@@ -1,8 +1,14 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import android.net.Uri
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -16,22 +22,32 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,16 +58,42 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.lnconnect.app.R
 import com.lnconnect.app.data.api.MediaMeta
 import com.lnconnect.app.data.db.MessageEntity
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.VoicePlaybackState
 import com.lnconnect.app.ui.theme.LNTheme
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import okhttp3.OkHttpClient
 import java.io.File
+import java.util.Locale
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface InlineVideoEntryPoint {
+    fun okHttpClient(): OkHttpClient
+}
 
 @Composable
 fun ChatWallpaperBackground(
@@ -61,19 +103,50 @@ fun ChatWallpaperBackground(
     val colors = LNTheme.colors
     if (wallpaperKey.isNullOrBlank()) return
 
-    if (wallpaperKey.startsWith("preset:")) {
+    if (wallpaperKey == "preset:ocean_mist" || wallpaperKey == "preset:ocean_mist_light") {
+        Box(modifier = modifier) {
+            Image(
+                painter = painterResource(id = R.drawable.lnconnect_ocean_mist_wallpaper),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.background.copy(alpha = if (colors.isDark) 0.36f else 0.14f))
+            )
+        }
+    } else if (wallpaperKey.startsWith("preset:")) {
         val brush = when (wallpaperKey) {
+            "preset:forest" -> if (colors.isDark) {
+                Brush.linearGradient(listOf(Color(0xFF042219), Color(0xFF073B2B), Color(0xFF0D5942)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFEDF7F2), Color(0xFFD8EFE4), Color(0xFFC5E6D6)))
+            }
+            "preset:emerald" -> if (colors.isDark) {
+                Brush.linearGradient(listOf(Color(0xFF042A1E), Color(0xFF07573E), Color(0xFF0D825D)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFE7FAF0), Color(0xFFCDF4DF), Color(0xFFB5ECD0)))
+            }
+            "preset:mint" -> if (colors.isDark) {
+                Brush.linearGradient(listOf(Color(0xFF042624), Color(0xFF084B46), Color(0xFF0F766D)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFE6FBF7), Color(0xFFCAF5EC), Color(0xFFB2EDE2)))
+            }
+            "preset:deep_teal", "preset:ocean" -> if (colors.isDark) {
+                Brush.linearGradient(listOf(Color(0xFF031F23), Color(0xFF073E44), Color(0xFF0F646B)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFE2F3F4), Color(0xFFC7E7EA), Color(0xFFAFDCE0)))
+            }
             "preset:aurora" -> Brush.linearGradient(
-                listOf(Color(0xFF1A103D), Color(0xFF0A2438), Color(0xFF101322))
+                listOf(Color(0xFF072B27), Color(0xFF0B4E47), Color(0xFF107A69))
             )
             "preset:midnight" -> Brush.verticalGradient(
-                listOf(Color(0xFF0D0E18), Color(0xFF1B1936), Color(0xFF0B0B12))
-            )
-            "preset:ocean" -> Brush.linearGradient(
-                listOf(Color(0xFF042A3B), Color(0xFF0E4D64), Color(0xFF081926))
+                listOf(Color(0xFF051310), Color(0xFF0B241E), Color(0xFF04100D))
             )
             "preset:rose" -> Brush.linearGradient(
-                listOf(Color(0xFF2B102E), Color(0xFF42183B), Color(0xFF130D1C))
+                listOf(Color(0xFF063235), Color(0xFF0E5A5E), Color(0xFF082226))
             )
             else -> colors.primaryBrush
         }
@@ -89,7 +162,7 @@ fun ChatWallpaperBackground(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors.background.copy(alpha = 0.45f))
+                    .background(colors.background.copy(alpha = if (colors.isDark) 0.45f else 0.22f))
             )
         }
     }
@@ -106,7 +179,8 @@ fun MessageMediaContent(
     onToggleVoice: (MessageEntity) -> Unit,
     onSeekVoice: (String, Float) -> Unit,
     onCycleSpeed: () -> Unit,
-    onOpenDocument: (MessageEntity) -> Unit
+    onOpenDocument: (MessageEntity) -> Unit,
+    onDownloadDocument: (MessageEntity) -> Unit
 ) {
     val colors = LNTheme.colors
 
@@ -135,7 +209,7 @@ fun MessageMediaContent(
                 Icon(
                     imageVector = if (alreadyOpened) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                     contentDescription = null,
-                    tint = if (isOutgoing) Color.White else colors.primaryEnd,
+                    tint = if (isOutgoing) Color.White else colors.iconPrimary,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
@@ -163,17 +237,18 @@ fun MessageMediaContent(
 
     when (message.type) {
         "image" -> {
+            // Sharp, borderless modern photo presentation (no rounded clipping)
             val ratio = if (meta != null && meta.width > 0 && meta.height > 0) {
-                (meta.width.toFloat() / meta.height.toFloat()).coerceIn(0.65f, 1.55f)
+                (meta.width.toFloat() / meta.height.toFloat()).coerceIn(0.62f, 1.65f)
             } else 1.2f
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(ratio)
-                    .clip(RoundedCornerShape(14.dp))
                     .background(colors.elevated)
                     .clickable(enabled = model != null) { onOpenImage(message) }
+                    .testTag("photo_message_image")
             ) {
                 if (model != null) {
                     AsyncImage(
@@ -190,58 +265,69 @@ fun MessageMediaContent(
         }
 
         "video" -> {
-            val ratio = if (meta != null && meta.width > 0 && meta.height > 0) {
-                (meta.width.toFloat() / meta.height.toFloat()).coerceIn(0.75f, 1.6f)
-            } else 1.35f
+            if (meta?.isVideoNote == true) {
+                CircularVideoNoteBubbleContent(
+                    model = model,
+                    durationMs = meta.durationMs,
+                    isOutgoing = isOutgoing,
+                    onExpand = { onOpenVideo(message) }
+                )
+                if (message.body.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                }
+            } else {
+                val ratio = if (meta != null && meta.width > 0 && meta.height > 0) {
+                    (meta.width.toFloat() / meta.height.toFloat()).coerceIn(0.75f, 1.6f)
+                } else 1.35f
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(ratio)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF101322))
-                    .clickable(enabled = model != null) { onOpenVideo(message) },
-                contentAlignment = Alignment.Center
-            ) {
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.58f)),
+                        .fillMaxWidth()
+                        .aspectRatio(ratio)
+                        .background(Color(0xFF061B17))
+                        .clickable(enabled = model != null) { onOpenVideo(message) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Putar video",
-                        tint = Color.White,
-                        modifier = Modifier.size(34.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Putar video",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .clip(LNTheme.shapes.pill)
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Videocam,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = MediaHelper.formatDuration(meta?.durationMs ?: 0L),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White
+                        )
+                    }
                 }
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                        .clip(LNTheme.shapes.pill)
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Videocam,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = MediaHelper.formatDuration(meta?.durationMs ?: 0L),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
+                if (message.body.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
                 }
-            }
-            if (message.body.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
             }
         }
 
@@ -269,21 +355,21 @@ fun MessageMediaContent(
                 Surface(
                     onClick = { onToggleVoice(message) },
                     shape = CircleShape,
-                    color = if (isOutgoing) Color.White.copy(alpha = 0.22f) else colors.primaryStart.copy(alpha = 0.22f),
-                    modifier = Modifier.size(44.dp)
+                    color = if (isOutgoing) Color.White.copy(alpha = 0.22f) else colors.iconPrimary.copy(alpha = 0.14f),
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = if (isPlaying) "Jeda pesan suara" else "Putar pesan suara",
-                            tint = if (isOutgoing) Color.White else colors.primaryEnd,
+                            tint = if (isOutgoing) Color.White else colors.iconPrimary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    val activeBarColor = if (isOutgoing) Color.White else colors.primaryEnd
+                    val activeBarColor = if (isOutgoing) Color.White else colors.iconPrimary
                     val idleBarColor = if (isOutgoing) Color.White.copy(alpha = 0.36f) else colors.textMuted.copy(alpha = 0.45f)
 
                     Canvas(
@@ -342,7 +428,7 @@ fun MessageMediaContent(
                                     text = speedLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isOutgoing) Color.White else colors.primaryEnd,
+                                    color = if (isOutgoing) Color.White else colors.iconPrimary,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -353,38 +439,49 @@ fun MessageMediaContent(
         }
 
         "file" -> {
+            val fileName = meta?.fileName?.ifBlank { "Berkas" } ?: "Berkas"
+            val ext = fileName.substringAfterLast('.', "").uppercase(Locale.US)
+            val badgeLabel = ext.takeIf { it.isNotBlank() && it.length <= 5 } ?: "FILE"
+            val fileIcon = when (ext) {
+                "APK" -> Icons.Rounded.Android
+                "ZIP", "RAR", "7Z" -> Icons.Rounded.FolderZip
+                "PDF" -> Icons.Rounded.PictureAsPdf
+                else -> Icons.Rounded.Description
+            }
+
             Surface(
                 onClick = { onOpenDocument(message) },
-                color = if (isOutgoing) Color.Black.copy(alpha = 0.2f) else colors.surface.copy(alpha = 0.72f),
+                color = if (isOutgoing) Color.Black.copy(alpha = 0.22f) else colors.surface.copy(alpha = 0.78f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = if (message.body.isNotBlank()) 6.dp else 0.dp)
+                    .testTag("file_message_card")
             ) {
                 Row(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(42.dp)
                             .clip(CircleShape)
                             .background(
                                 if (isOutgoing) Color.White.copy(alpha = 0.2f)
-                                else colors.primaryStart.copy(alpha = 0.2f)
+                                else colors.iconPrimary.copy(alpha = 0.14f)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Description,
+                            imageVector = fileIcon,
                             contentDescription = null,
-                            tint = if (isOutgoing) Color.White else colors.primaryEnd
+                            tint = if (isOutgoing) Color.White else colors.iconPrimary
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = meta?.fileName?.ifBlank { "Dokumen" } ?: "Dokumen",
+                            text = fileName,
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (isOutgoing) Color.White else colors.textPrimary,
                             maxLines = 1,
@@ -392,17 +489,156 @@ fun MessageMediaContent(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = MediaHelper.formatFileSize(meta?.size ?: 0L),
+                            text = "$badgeLabel • ${MediaHelper.formatFileSize(meta?.size ?: 0L)} • Ketuk buka",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isOutgoing) Color.White.copy(alpha = 0.8f) else colors.textMuted
+                            color = if (isOutgoing) Color.White.copy(alpha = 0.8f) else colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Buka dokumen",
-                        tint = if (isOutgoing) Color.White else colors.primaryEnd
-                    )
+                    IconButton(
+                        onClick = { onDownloadDocument(message) },
+                        modifier = Modifier.testTag("file_download_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Unduh berkas",
+                            tint = if (isOutgoing) Color.White else colors.iconPrimary
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun CircularVideoNoteBubbleContent(
+    model: Any?,
+    durationMs: Long,
+    isOutgoing: Boolean,
+    onExpand: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = LNTheme.colors
+    var isPlayingInline by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .size(210.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF061B17))
+            .border(
+                width = 2.5.dp,
+                color = if (isOutgoing) Color.White.copy(alpha = 0.55f) else colors.primaryEnd,
+                shape = CircleShape
+            )
+            .clickable(enabled = model != null) {
+                isPlayingInline = !isPlayingInline
+            }
+            .testTag("video_note_circle"),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isPlayingInline && model != null) {
+            val entryPoint = remember(context) {
+                EntryPointAccessors.fromApplication(
+                    context.applicationContext,
+                    InlineVideoEntryPoint::class.java
+                )
+            }
+            val exoPlayer = remember(model) {
+                val okFactory = OkHttpDataSource.Factory(entryPoint.okHttpClient())
+                val dsFactory = DefaultDataSource.Factory(context, okFactory)
+                val uri = if (model is File) Uri.fromFile(model) else Uri.parse(model.toString())
+                ExoPlayer.Builder(context)
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+                    .build()
+                    .apply {
+                        setMediaItem(MediaItem.fromUri(uri))
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        prepare()
+                        playWhenReady = true
+                    }
+            }
+            DisposableEffect(exoPlayer) {
+                onDispose { exoPlayer.release() }
+            }
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.56f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Putar catatan video",
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+
+        // Duration pill at bottom center
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 12.dp)
+                .clip(LNTheme.shapes.pill)
+                .background(Color.Black.copy(alpha = 0.62f))
+                .padding(horizontal = 9.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.RadioButtonChecked,
+                contentDescription = null,
+                tint = colors.primaryEnd,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = MediaHelper.formatDuration(durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White
+            )
+        }
+
+        // Expand to fullscreen viewer button
+        IconButton(
+            onClick = onExpand,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Fullscreen,
+                    contentDescription = "Layar penuh",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

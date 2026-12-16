@@ -4,7 +4,9 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,13 +30,13 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,7 +54,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -128,6 +129,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnconnect.app.R
+import com.lnconnect.app.data.media.LinkPreviewData
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.VoiceRecordState
 import com.lnconnect.app.data.ws.SocketState
@@ -144,21 +146,16 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 
-private val QuickEmojis = listOf(
-    "😀", "😂", "🥰", "😍", "🤩", "😎", "🥳", "🙌",
-    "👍", "🔥", "❤️", "✨", "🎉", "🙏", "🤝", "💯",
-    "😅", "🤔", "😢", "😮", "🚀", "☕", "💬", "📞"
-)
-
-@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ChatRoomScreen(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     cameraResultPath: String? = null,
     cameraResultIsVideo: Boolean = false,
+    cameraResultIsVideoNote: Boolean = false,
     onConsumeCameraResult: () -> Unit = {},
-    onOpenCamera: () -> Unit = {},
+    onOpenCamera: (startVideoNote: Boolean) -> Unit = {},
     onOpenMediaViewer: (LNRoute.MediaViewer) -> Unit = {},
     onBack: () -> Unit,
     viewModel: ChatRoomViewModel = hiltViewModel()
@@ -166,6 +163,8 @@ fun ChatRoomScreen(
     val colors = LNTheme.colors
     val spacing = LNTheme.spacing
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val builtInStickers by viewModel.builtInStickers.collectAsStateWithLifecycle()
+    val customStickers by viewModel.customStickers.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -178,6 +177,8 @@ fun ChatRoomScreen(
     var showWallpaperSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showBlockConfirm by remember { mutableStateOf(false) }
+    var showStickerMakerSheet by remember { mutableStateOf(false) }
+    var activeVideoLinkPreview by remember { mutableStateOf<LinkPreviewData?>(null) }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -195,6 +196,18 @@ fun ChatRoomScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) viewModel.updateGroupAvatar(uri)
+    }
+
+    val stickerImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) viewModel.importStickerImage(uri)
+    }
+
+    val stickerZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importStickerZip(uri)
     }
 
     val docLauncher = rememberLauncherForActivityResult(
@@ -260,7 +273,11 @@ fun ChatRoomScreen(
 
     LaunchedEffect(cameraResultPath) {
         if (!cameraResultPath.isNullOrBlank()) {
-            viewModel.onCameraCaptured(cameraResultPath, cameraResultIsVideo)
+            viewModel.onCameraCaptured(
+                path = cameraResultPath,
+                isVideo = cameraResultIsVideo,
+                isVideoNote = cameraResultIsVideoNote
+            )
             onConsumeCameraResult()
         }
     }
@@ -396,7 +413,7 @@ fun ChatRoomScreen(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Timer,
                                                     contentDescription = "Pesan sementara aktif",
-                                                    tint = colors.primaryEnd,
+                                                    tint = colors.iconSecondary,
                                                     modifier = Modifier.size(15.dp)
                                                 )
                                             }
@@ -436,7 +453,7 @@ fun ChatRoomScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Call,
                                             contentDescription = "Panggilan suara",
-                                            tint = colors.primaryEnd
+                                            tint = colors.iconPrimary
                                         )
                                     }
                                     IconButton(
@@ -446,7 +463,7 @@ fun ChatRoomScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Videocam,
                                             contentDescription = "Panggilan video",
-                                            tint = colors.primaryStart
+                                            tint = colors.iconSecondary
                                         )
                                     }
                                 }
@@ -455,7 +472,7 @@ fun ChatRoomScreen(
                                     onClick = { viewModel.toggleInChatSearch(!uiState.showInChatSearch) },
                                     modifier = Modifier.testTag("chatroom_search_button")
                                 ) {
-                                    Icon(Icons.Rounded.Search, contentDescription = "Cari pesan", tint = colors.textSecondary)
+                                    Icon(Icons.Rounded.Search, contentDescription = "Cari pesan", tint = colors.iconSecondary)
                                 }
 
                                 Box {
@@ -463,7 +480,7 @@ fun ChatRoomScreen(
                                         onClick = { showOverflowMenu = true },
                                         modifier = Modifier.testTag("chatroom_more_button")
                                     ) {
-                                        Icon(Icons.Rounded.MoreVert, contentDescription = "Menu lainnya", tint = colors.textSecondary)
+                                        Icon(Icons.Rounded.MoreVert, contentDescription = "Menu lainnya", tint = colors.iconSecondary)
                                     }
                                     DropdownMenu(
                                         expanded = showOverflowMenu,
@@ -586,9 +603,9 @@ fun ChatRoomScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.PushPin, contentDescription = null, tint = colors.primaryEnd, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.PushPin, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(16.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("Pesan Disematkan", style = MaterialTheme.typography.labelSmall, color = colors.primaryEnd, fontWeight = FontWeight.SemiBold)
+                                            Text("Pesan Disematkan", style = MaterialTheme.typography.labelSmall, color = colors.iconPrimary, fontWeight = FontWeight.SemiBold)
                                             Text(
                                                 text = chat?.pinnedMessageBody.orEmpty(),
                                                 style = MaterialTheme.typography.bodySmall,
@@ -774,7 +791,20 @@ fun ChatRoomScreen(
                                             onToggleVoice = viewModel::togglePlayVoiceNote,
                                             onSeekVoice = viewModel::seekVoiceNote,
                                             onCycleSpeed = viewModel::cycleVoiceSpeed,
-                                            onOpenDocument = viewModel::openDocumentMessage
+                                            onOpenDocument = viewModel::openDocumentMessage,
+                                            onDownloadDocument = viewModel::downloadDocumentMessage,
+                                            onOpenWebLink = { url ->
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        }
+                                                    )
+                                                }
+                                            },
+                                            onPlayVideoLink = { preview ->
+                                                activeVideoLinkPreview = preview
+                                            }
                                         )
                                     }
                                 }
@@ -828,7 +858,7 @@ fun ChatRoomScreen(
                             SmallFloatingActionButton(
                                 onClick = { scope.launch { listState.animateScrollToItem(0) } },
                                 containerColor = colors.elevated,
-                                contentColor = colors.primaryEnd,
+                                contentColor = colors.iconPrimary,
                                 shape = CircleShape
                             ) {
                                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Ke bawah")
@@ -859,7 +889,7 @@ fun ChatRoomScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (editing != null) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = colors.primaryEnd, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Edit, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(18.dp))
                                     } else {
                                         Box(
                                             modifier = Modifier
@@ -873,7 +903,7 @@ fun ChatRoomScreen(
                                         Text(
                                             text = if (editing != null) "Mengedit pesan" else "Membalas ${reply?.senderName.orEmpty()}",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = colors.primaryEnd
+                                            color = colors.iconPrimary
                                         )
                                         Text(
                                             text = (editing?.body ?: reply?.body?.ifBlank { reply.type }).orEmpty(),
@@ -922,7 +952,7 @@ fun ChatRoomScreen(
                                         Icon(
                                             imageVector = if (showEmojiDrawer) Icons.Rounded.Keyboard else Icons.Rounded.EmojiEmotions,
                                             contentDescription = "Emoji",
-                                            tint = colors.primaryEnd
+                                            tint = colors.iconPrimary
                                         )
                                     }
                                 },
@@ -934,21 +964,16 @@ fun ChatRoomScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.AttachFile,
                                             contentDescription = "Lampirkan media",
-                                            tint = colors.textSecondary
+                                            tint = colors.iconSecondary
                                         )
                                     }
                                 },
-                                maxLines = 4,
+                                singleLine = false,
+                                maxLines = 5,
                                 shape = RoundedCornerShape(24.dp),
                                 keyboardOptions = KeyboardOptions(
                                     capitalization = KeyboardCapitalization.Sentences,
-                                    imeAction = ImeAction.Send
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onSend = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.sendMessage()
-                                    }
+                                    imeAction = ImeAction.Default
                                 ),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = colors.surface.copy(alpha = 0.92f),
@@ -971,23 +996,29 @@ fun ChatRoomScreen(
                                     .size(52.dp)
                                     .clip(CircleShape)
                                     .background(colors.primaryBrush)
-                                    .clickable {
-                                        if (hasText) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            viewModel.sendMessage()
-                                        } else {
-                                            val granted = ContextCompat.checkSelfPermission(
-                                                context,
-                                                Manifest.permission.RECORD_AUDIO
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                            if (granted) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                viewModel.startVoiceRecording(locked = true)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (hasText) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.sendMessage()
                                             } else {
-                                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                val granted = ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    Manifest.permission.RECORD_AUDIO
+                                                ) == PackageManager.PERMISSION_GRANTED
+                                                if (granted) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    viewModel.startVoiceRecording(locked = true)
+                                                } else {
+                                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                }
                                             }
+                                        },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.setShowScheduleSheet(true)
                                         }
-                                    }
+                                    )
                                     .testTag(if (hasText) "chatroom_send_button" else "chatroom_mic_button"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1001,7 +1032,7 @@ fun ChatRoomScreen(
                                 ) { sending ->
                                     Icon(
                                         imageVector = if (sending) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.Mic,
-                                        contentDescription = if (sending) "Kirim pesan" else "Rekam pesan suara",
+                                        contentDescription = if (sending) "Kirim pesan (tahan untuk jadwalkan)" else "Rekam pesan suara",
                                         tint = Color.White
                                     )
                                 }
@@ -1010,34 +1041,33 @@ fun ChatRoomScreen(
                     }
 
                     AnimatedVisibility(visible = showEmojiDrawer) {
-                        Surface(
-                            color = colors.surface,
-                            border = BorderStroke(1.dp, colors.outline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            FlowRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                QuickEmojis.forEach { emoji ->
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                viewModel.appendEmoji(emoji)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(text = emoji, fontSize = 24.sp)
-                                    }
-                                }
-                            }
-                        }
+                        EmojiStickerPanel(
+                            builtInStickers = builtInStickers,
+                            customStickers = customStickers,
+                            onPickEmoji = viewModel::appendEmoji,
+                            onSendSticker = { sticker ->
+                                viewModel.sendSticker(sticker)
+                            },
+                            onOpenStickerMaker = {
+                                showStickerMakerSheet = true
+                            },
+                            onImportStickerImage = {
+                                stickerImageLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            onImportStickerZip = {
+                                stickerZipLauncher.launch(
+                                    arrayOf(
+                                        "application/zip",
+                                        "application/x-zip-compressed",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
+                                )
+                            },
+                            onDeleteCustomSticker = viewModel::deleteCustomSticker
+                        )
                     }
                 }
             }
@@ -1077,10 +1107,31 @@ fun ChatRoomScreen(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                 )
             },
-            onOpenCamera = onOpenCamera,
+            onOpenCamera = { onOpenCamera(false) },
+            onOpenVideoNote = { onOpenCamera(true) },
             onPickDocument = { docLauncher.launch(arrayOf("*/*")) },
-            onOpenWallpaper = { showWallpaperSheet = true },
-            onOpenSchedule = { viewModel.setShowScheduleSheet(true) }
+            onOpenWallpaper = { showWallpaperSheet = true }
+        )
+    }
+
+    if (showStickerMakerSheet) {
+        StickerMakerSheet(
+            onDismiss = { showStickerMakerSheet = false },
+            onSaveOnly = { uri, caption, shape, colorArgb ->
+                showStickerMakerSheet = false
+                viewModel.createCustomSticker(uri, caption, shape, colorArgb, sendImmediately = false)
+            },
+            onSaveAndSend = { uri, caption, shape, colorArgb ->
+                showStickerMakerSheet = false
+                viewModel.createCustomSticker(uri, caption, shape, colorArgb, sendImmediately = true)
+            }
+        )
+    }
+
+    activeVideoLinkPreview?.let { preview ->
+        VideoLinkPlayerDialog(
+            preview = preview,
+            onDismiss = { activeVideoLinkPreview = null }
         )
     }
 
@@ -1254,7 +1305,7 @@ private fun VoiceRecordingBar(
                 amps.forEachIndexed { idx, amp ->
                     val h = (size.height * (amp / 100f)).coerceAtLeast(4f)
                     drawRoundRect(
-                        color = colors.primaryEnd,
+                        color = colors.iconPrimary,
                         topLeft = Offset(idx * slot, (size.height - h) / 2f),
                         size = Size(bw, h),
                         cornerRadius = CornerRadius(bw / 2f, bw / 2f)

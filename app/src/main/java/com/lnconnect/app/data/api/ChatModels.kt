@@ -95,7 +95,10 @@ data class MediaMeta(
     val size: Long = 0L,
     val mime: String = "",
     @SerialName("file_name") val fileName: String = "",
-    val waveform: List<Int> = emptyList()
+    val waveform: List<Int> = emptyList(),
+    @SerialName("is_sticker") val isSticker: Boolean = false,
+    @SerialName("is_video_note") val isVideoNote: Boolean = false,
+    @SerialName("sticker_pack") val stickerPack: String? = null
 )
 
 @Serializable

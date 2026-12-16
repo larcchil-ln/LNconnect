@@ -49,7 +49,7 @@ sealed interface LNRoute {
     data class ChatRoom(val chatId: String) : LNRoute
 
     @Serializable
-    data object CameraCapture : LNRoute
+    data class CameraCapture(val startVideoNote: Boolean = false) : LNRoute
 
     @Serializable
     data class MediaViewer(
@@ -235,18 +235,23 @@ fun LNConnectNavHost(
                 val camIsVideo by backStackEntry.savedStateHandle
                     .getStateFlow("camera_result_video", false)
                     .collectAsStateWithLifecycle()
+                val camIsVideoNote by backStackEntry.savedStateHandle
+                    .getStateFlow("camera_result_video_note", false)
+                    .collectAsStateWithLifecycle()
 
                 ChatRoomScreen(
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this,
                     cameraResultPath = camPath,
                     cameraResultIsVideo = camIsVideo,
+                    cameraResultIsVideoNote = camIsVideoNote,
                     onConsumeCameraResult = {
                         backStackEntry.savedStateHandle["camera_result_path"] = null
                         backStackEntry.savedStateHandle["camera_result_video"] = false
+                        backStackEntry.savedStateHandle["camera_result_video_note"] = false
                     },
-                    onOpenCamera = {
-                        navController.navigate(LNRoute.CameraCapture) {
+                    onOpenCamera = { startVideoNote ->
+                        navController.navigate(LNRoute.CameraCapture(startVideoNote = startVideoNote)) {
                             launchSingleTop = true
                         }
                     },
@@ -268,9 +273,11 @@ fun LNConnectNavHost(
                     scaleOut(tween(200, easing = AppMotion.SmoothEaseOut), targetScale = 0.94f) +
                         fadeOut(tween(180))
                 }
-            ) {
+            ) { backStackEntry ->
+                val args = backStackEntry.toRoute<LNRoute.CameraCapture>()
                 CameraCaptureScreen(
-                    onCaptured = { path, isVideo ->
+                    startVideoNote = args.startVideoNote,
+                    onCaptured = { path, isVideo, isVideoNote ->
                         navController.previousBackStackEntry?.savedStateHandle?.set(
                             "camera_result_path",
                             path
@@ -278,6 +285,10 @@ fun LNConnectNavHost(
                         navController.previousBackStackEntry?.savedStateHandle?.set(
                             "camera_result_video",
                             isVideo
+                        )
+                        navController.previousBackStackEntry?.savedStateHandle?.set(
+                            "camera_result_video_note",
+                            isVideoNote
                         )
                         safePopBack()
                     },

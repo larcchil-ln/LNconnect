@@ -4,21 +4,30 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Rounded chat bubble outline with bottom-left tail -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M36,36 H72 V53 M72,58 V66 H48 L39,74 V66 H36 Z"
-        android:strokeWidth="4.5"
+        android:pathData="M34,37 C34,33 38,31 54,31 C70,31 74,33 74,50 C74,67 70,69 54,69 L45,69 L37,76 L39,68 C35,66 34,62 34,50 Z"
+        android:strokeWidth="4.2"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
+    <!-- LN ribbon monogram -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M36,51 H44 L48,43 L53,61 L58,45 L62,53 H72"
-        android:strokeWidth="4"
+        android:pathData="M43,43 V56 C43,60 47,60 50,56 L54,48 C56,44 59,44 61,48 L65,57 V43"
+        android:strokeWidth="4.0"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
+    <!-- Three signature typing dots top-right -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M62.5,60.5 m-2.3,0 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0" />
+        android:pathData="M56,39.5 m-1.7,0 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M61.5,39.5 m-1.7,0 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M67,39.5 m-1.7,0 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0" />
 </vector>

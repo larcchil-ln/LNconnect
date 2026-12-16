@@ -711,15 +711,23 @@ class ChatRepository @Inject constructor(
         mime: String,
         kind: String,
         chatId: String?
-    ) = chatApi.uploadMedia(
-        file = MultipartBody.Part.createFormData(
-            "file",
-            file.name,
-            file.asRequestBody(mime.toMediaTypeOrNull())
-        ),
-        kind = kind.toRequestBody("text/plain".toMediaTypeOrNull()),
-        chatId = chatId?.toRequestBody("text/plain".toMediaTypeOrNull())
-    )
+    ): retrofit2.Response<com.lnconnect.app.data.api.MediaUploadResponse> {
+        val cleanedMime = mime.lowercase().substringBefore(';').trim()
+        val wireMime = if (cleanedMime in WORKER_SAFE_UPLOAD_MIMES) {
+            cleanedMime
+        } else {
+            "application/octet-stream"
+        }
+        return chatApi.uploadMedia(
+            file = MultipartBody.Part.createFormData(
+                "file",
+                file.name,
+                file.asRequestBody(wireMime.toMediaTypeOrNull())
+            ),
+            kind = kind.toRequestBody("text/plain".toMediaTypeOrNull()),
+            chatId = chatId?.toRequestBody("text/plain".toMediaTypeOrNull())
+        )
+    }
 
     suspend fun uploadAvatar(uri: Uri): ApiResult<String> {
         return try {
@@ -881,12 +889,13 @@ class ChatRepository @Inject constructor(
         val isFromPeer = dto.senderId != myId
         val isCurrentlyOpen = openChatId == dto.chatId
 
+        val incomingMeta = parseMediaMeta(dto.mediaMetaJson)
         val previewBody = dto.body.ifBlank {
             when (dto.type) {
-                "image" -> "📷 Foto"
-                "video" -> "🎥 Video"
+                "image" -> if (incomingMeta?.isSticker == true) "😊 Stiker" else "📷 Foto"
+                "video" -> if (incomingMeta?.isVideoNote == true) "🎬 Catatan video" else "🎥 Video"
                 "audio" -> "🎤 Pesan suara"
-                "file" -> "📎 Dokumen"
+                "file" -> "📎 ${incomingMeta?.fileName?.ifBlank { "Berkas" } ?: "Berkas"}"
                 else -> ""
             }
         }
@@ -1013,4 +1022,24 @@ class ChatRepository @Inject constructor(
         isPinned = isPinned,
         isOutbox = false
     )
+
+    companion object {
+        private val WORKER_SAFE_UPLOAD_MIMES = setOf(
+            "image/jpeg",
+            "image/jpg",
+            "image/png",
+            "image/webp",
+            "video/mp4",
+            "video/quicktime",
+            "audio/mp4",
+            "audio/m4a",
+            "audio/aac",
+            "audio/mpeg",
+            "audio/ogg",
+            "application/pdf",
+            "text/plain",
+            "application/zip",
+            "application/octet-stream"
+        )
+    }
 }

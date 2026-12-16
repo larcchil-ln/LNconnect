@@ -27,8 +27,8 @@ object LNTheme {
 
 @Composable
 fun LNConnectTheme(
-    themeMode: ThemeMode = ThemeMode.DARK,
-    accentPreset: AccentPreset = AccentPreset.ELECTRIC_VIOLET,
+    themeMode: ThemeMode = ThemeMode.LIGHT,
+    accentPreset: AccentPreset = AccentPreset.FOREST_EMERALD,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
@@ -38,24 +38,39 @@ fun LNConnectTheme(
         ThemeMode.LIGHT -> false
     }
 
-    val baseAppColors = if (isDark) DarkBaseColors else LightBaseColors
+    val targetColors = paletteFor(accentPreset, isDark)
     val themeAnimSpec = AppMotion.standardTween<Color>(AppMotion.NormalMs)
-    val animBg by animateColorAsState(baseAppColors.background, themeAnimSpec, label = "theme_bg")
-    val animSurface by animateColorAsState(baseAppColors.surface, themeAnimSpec, label = "theme_surface")
-    val animElevated by animateColorAsState(baseAppColors.elevated, themeAnimSpec, label = "theme_elevated")
-    val animPrimaryStart by animateColorAsState(accentPreset.start, themeAnimSpec, label = "theme_p1")
-    val animPrimaryEnd by animateColorAsState(accentPreset.end, themeAnimSpec, label = "theme_p2")
-    val animAccent by animateColorAsState(accentPreset.accent, themeAnimSpec, label = "theme_accent")
 
-    val appColors = baseAppColors.copy(
+    val animBg by animateColorAsState(targetColors.background, themeAnimSpec, label = "theme_bg")
+    val animSurface by animateColorAsState(targetColors.surface, themeAnimSpec, label = "theme_surface")
+    val animElevated by animateColorAsState(targetColors.elevated, themeAnimSpec, label = "theme_elevated")
+    val animPrimaryStart by animateColorAsState(targetColors.primaryStart, themeAnimSpec, label = "theme_p1")
+    val animPrimaryEnd by animateColorAsState(targetColors.primaryEnd, themeAnimSpec, label = "theme_p2")
+    val animAccent by animateColorAsState(targetColors.accent, themeAnimSpec, label = "theme_accent")
+    val animIconPrimary by animateColorAsState(targetColors.iconPrimary, themeAnimSpec, label = "theme_icon1")
+    val animIconSecondary by animateColorAsState(targetColors.iconSecondary, themeAnimSpec, label = "theme_icon2")
+    val animIncomingBubble by animateColorAsState(targetColors.incomingBubble, themeAnimSpec, label = "theme_in_bubble")
+    val animIncomingBorder by animateColorAsState(targetColors.incomingBubbleBorder, themeAnimSpec, label = "theme_in_border")
+    val animOutgoingStart by animateColorAsState(targetColors.outgoingBubbleStart, themeAnimSpec, label = "theme_out_1")
+    val animOutgoingEnd by animateColorAsState(targetColors.outgoingBubbleEnd, themeAnimSpec, label = "theme_out_2")
+    val animGlassBg by animateColorAsState(targetColors.glassBackground, themeAnimSpec, label = "theme_glass_bg")
+
+    val appColors = targetColors.copy(
         background = animBg,
         surface = animSurface,
         elevated = animElevated,
         primaryStart = animPrimaryStart,
         primaryEnd = animPrimaryEnd,
         accent = animAccent,
-        glassBorderStart = animPrimaryStart.copy(alpha = if (isDark) 0.34f else 0.28f),
-        glassBorderEnd = animPrimaryEnd.copy(alpha = if (isDark) 0.24f else 0.22f)
+        iconPrimary = animIconPrimary,
+        iconSecondary = animIconSecondary,
+        incomingBubble = animIncomingBubble,
+        incomingBubbleBorder = animIncomingBorder,
+        outgoingBubbleStart = animOutgoingStart,
+        outgoingBubbleEnd = animOutgoingEnd,
+        glassBackground = animGlassBg,
+        glassBorderStart = animPrimaryStart.copy(alpha = if (isDark) 0.36f else 0.22f),
+        glassBorderEnd = animPrimaryEnd.copy(alpha = if (isDark) 0.26f else 0.16f)
     )
 
     val context = LocalContext.current
@@ -67,7 +82,7 @@ fun LNConnectTheme(
             primary = appColors.primaryStart,
             onPrimary = Color.White,
             secondary = appColors.primaryEnd,
-            onSecondary = Color(0xFF06131A),
+            onSecondary = Color(0xFF041410),
             tertiary = appColors.accent,
             onTertiary = Color.White,
             background = appColors.background,

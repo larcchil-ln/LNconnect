@@ -94,13 +94,13 @@ fun GlassCard(
         modifier = modifier
             .border(
                 width = 1.dp,
-                brush = colors.glassHighlightBrush,
+                brush = if (colors.isDark) colors.glassHighlightBrush else Brush.linearGradient(listOf(colors.outline, colors.outline)),
                 shape = shape
             ),
         shape = shape,
         color = colors.glassBackground,
-        tonalElevation = 4.dp,
-        shadowElevation = if (colors.isDark) 14.dp else 6.dp
+        tonalElevation = if (colors.isDark) 4.dp else 0.dp,
+        shadowElevation = if (colors.isDark) 14.dp else 3.dp
     ) {
         Box(modifier = Modifier.padding(contentPadding), content = content)
     }
@@ -308,8 +308,8 @@ fun LNTextField(
                 keyboardActions = keyboardActions,
                 shape = LNTheme.shapes.input,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colors.elevated.copy(alpha = 0.72f),
-                    unfocusedContainerColor = colors.elevated.copy(alpha = 0.45f),
+                    focusedContainerColor = if (colors.isDark) colors.elevated.copy(alpha = 0.72f) else colors.surface,
+                    unfocusedContainerColor = colors.elevated.copy(alpha = if (colors.isDark) 0.45f else 0.65f),
                     errorContainerColor = colors.danger.copy(alpha = 0.08f),
                     focusedBorderColor = Color.Transparent,
                     unfocusedBorderColor = colors.outline,
@@ -449,9 +449,9 @@ fun PillSnackbarHost(
     ) { data: SnackbarData ->
         Snackbar(
             shape = LNTheme.shapes.pill,
-            containerColor = colors.elevated,
-            contentColor = colors.textPrimary,
-            actionColor = colors.primaryEnd,
+            containerColor = if (colors.isDark) colors.elevated else Color(0xFF0A2E23),
+            contentColor = if (colors.isDark) colors.textPrimary else Color.White,
+            actionColor = if (colors.isDark) colors.primaryEnd else Color(0xFF6EE7B7),
             snackbarData = data
         )
     }
@@ -468,11 +468,15 @@ fun ChatBubbleContainer(
 ) {
     val colors = LNTheme.colors
     val brush = if (isOutgoing) {
-        colors.primaryBrush
+        colors.outgoingBubbleBrush
     } else {
         Brush.linearGradient(listOf(colors.incomingBubble, colors.incomingBubble))
     }
-    val borderStrokeColor = if (isOutgoing) Color.White.copy(alpha = 0.14f) else colors.outlineStrong.copy(alpha = 0.55f)
+    val borderStrokeColor = if (isOutgoing) {
+        Color.White.copy(alpha = 0.16f)
+    } else {
+        colors.incomingBubbleBorder
+    }
 
     Box(
         modifier = modifier
