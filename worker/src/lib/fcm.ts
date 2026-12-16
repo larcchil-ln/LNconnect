@@ -156,6 +156,11 @@ export async function sendFcmDataToUsers(
 
   const data: Record<string, string> = {};
   for (const [key, val] of Object.entries(rawData)) {
+    // Key terlarang di FCM: "from", "message_type", awalan "google"/"gcm" -> 400 INVALID_ARGUMENT
+    if (key === "from" || key === "message_type" || key.startsWith("google") || key.startsWith("gcm")) {
+      console.log(`FCMCEK key data terlarang dilewati: ${key}`);
+      continue;
+    }
     if (val !== undefined && val !== null) {
       data[key] = String(val);
     }
@@ -187,7 +192,8 @@ export async function sendFcmDataToUsers(
         const errText = res.ok ? "" : await res.text().catch(() => "");
         console.log(`FCMCEK kirim ${res.status} ${errText.slice(0, 300)}`);
         if (res.status === 404 || res.status === 400) {
-          if (errText.includes("UNREGISTERED") || errText.includes("INVALID_ARGUMENT")) {
+          // Hapus token HANYA jika token memang mati. INVALID_ARGUMENT bisa karena payload salah.
+          if (errText.includes("UNREGISTERED")) {
             await env.DB.prepare("DELETE FROM push_tokens WHERE user_id = ? AND token = ?")
               .bind(target.user_id, target.token)
               .run();

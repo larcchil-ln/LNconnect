@@ -114,7 +114,7 @@ export async function flushDueScheduledMessages(env: Env, chatId?: string): Prom
           message_id: msgId,
           sender_id: row.sender_id,
           sender_name: row.sender_name,
-          message_type: "text",
+          msg_type: "text",
           body_preview: row.body.slice(0, 140),
           created_at: createdAt
         },
