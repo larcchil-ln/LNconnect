@@ -131,6 +131,7 @@ class RealtimeSocketClient @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val wsClient: OkHttpClient = OkHttpClient.Builder()
+        .dns(com.lnconnect.app.di.LnDns)
         .pingInterval(25, TimeUnit.SECONDS)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
