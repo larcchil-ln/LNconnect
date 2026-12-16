@@ -19,11 +19,33 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.dnsoverhttps.DnsOverHttps
+import java.net.InetAddress
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
+
+/** DNS-over-HTTPS Cloudflare, dengan cadangan DNS bawaan HP. */
+object LnDns : Dns {
+    private val doh: Dns by lazy {
+        DnsOverHttps.Builder()
+            .client(OkHttpClient())
+            .url("https://cloudflare-dns.com/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(
+                InetAddress.getByName("1.1.1.1"),
+                InetAddress.getByName("1.0.0.1")
+            )
+            .build()
+    }
+
+    override fun lookup(hostname: String): List<InetAddress> =
+        runCatching { doh.lookup(hostname) }
+            .getOrElse { Dns.SYSTEM.lookup(hostname) }
+}
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -49,6 +71,7 @@ object AppModule {
             else HttpLoggingInterceptor.Level.NONE
         }
         return OkHttpClient.Builder()
+            .dns(LnDns)
             .addInterceptor(dynamicBaseUrlInterceptor)
             .addInterceptor(authHeaderInterceptor)
             .addInterceptor(logging)
