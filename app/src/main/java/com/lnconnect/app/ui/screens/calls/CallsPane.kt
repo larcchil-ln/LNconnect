@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.calls
 
+import com.lnconnect.app.ui.theme.LocalBottomBarInset
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -242,7 +243,10 @@ fun CallsPane(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = spacing.base, vertical = spacing.sm),
+                contentPadding = PaddingValues(
+                    start = spacing.base, end = spacing.base, top = spacing.sm,
+                    bottom = spacing.sm + LocalBottomBarInset.current
+                ),
                 verticalArrangement = Arrangement.spacedBy(spacing.sm)
             ) {
                 if (uiState.calls.isEmpty()) {

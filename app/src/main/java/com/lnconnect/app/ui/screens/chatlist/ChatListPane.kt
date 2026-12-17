@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.chatlist
 
+import com.lnconnect.app.ui.theme.LocalBottomBarInset
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Lock
@@ -93,6 +94,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnconnect.app.data.db.ChatEntity
@@ -541,7 +543,7 @@ fun ChatListPane(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         top = 2.dp,
-                        bottom = 110.dp
+                        bottom = 110.dp + LocalBottomBarInset.current
                     )
                 ) {
                     itemsIndexed(uiState.chats, key = { _, chat -> chat.id }) { index, chat ->
@@ -946,8 +948,8 @@ private fun SwipeableChatRow(
                     ) {
                         Text(
                             text = chat.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = if (chat.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                            fontWeight = if (chat.unreadCount > 0) FontWeight.ExtraBold else FontWeight.Bold,
                             color = colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

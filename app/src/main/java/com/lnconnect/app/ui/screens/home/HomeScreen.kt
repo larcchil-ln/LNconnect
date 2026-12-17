@@ -4,6 +4,22 @@ import com.lnconnect.app.ui.components.AvatarCropDialog
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.ui.platform.LocalLayoutDirection
+import com.lnconnect.app.ui.components.UserAvatar
+import com.lnconnect.app.ui.theme.LocalBottomBarInset
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,15 +70,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.DonutLarge
-import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.rounded.AddComment
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.DonutLarge
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -151,15 +159,17 @@ fun HomeScreen(
 
     val tabs = remember {
         listOf(
-            HomeNavTab(R.string.nav_chat, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_chat"),
-            HomeNavTab(R.string.nav_status, Icons.Rounded.DonutLarge, Icons.Outlined.DonutLarge, "nav_status"),
-            HomeNavTab(R.string.nav_calls, Icons.Rounded.Call, Icons.Outlined.Call, "nav_calls"),
-            HomeNavTab(R.string.nav_profile, Icons.Rounded.Person, Icons.Outlined.PersonOutline, "nav_profile")
+            HomeNavTab(R.string.nav_chat, LnNavIcons.ChatActive, LnNavIcons.Chat, "nav_chat"),
+            HomeNavTab(R.string.nav_status, LnNavIcons.StatusActive, LnNavIcons.Status, "nav_status"),
+            HomeNavTab(R.string.nav_calls, LnNavIcons.CallsActive, LnNavIcons.Calls, "nav_calls")
         )
     }
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
     val selectedTab = pagerState.currentPage
+
+    var showProfile by rememberSaveable { mutableStateOf(false) }
+    val hazeState = remember { HazeState() }
 
     var cropUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(
@@ -294,12 +304,15 @@ fun HomeScreen(
                             tabLabel = stringResource(tabs[selectedTab].labelRes),
                             displayName = uiState.user?.displayName,
                             username = uiState.user?.username,
-                            socketState = uiState.socketState
+                            socketState = uiState.socketState,
+                            avatarKey = uiState.user?.avatarKey,
+                            onOpenProfile = { showProfile = true }
                         )
                     },
                     bottomBar = {
                         if (!useRail) {
                             FloatingPillBottomBar(
+                                hazeState = hazeState,
                                 tabs = tabs,
                                 currentPage = pagerState.currentPage,
                                 pageOffsetFraction = pagerState.currentPageOffsetFraction,
@@ -309,13 +322,20 @@ fun HomeScreen(
                         }
                     }
                 ) { innerPadding ->
-                    HorizontalPager(
-                        state = pagerState,
-                        beyondViewportPageCount = 3,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                    ) { page ->
+                    val direction = LocalLayoutDirection.current
+                    CompositionLocalProvider(LocalBottomBarInset provides innerPadding.calculateBottomPadding()) {
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 2,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(hazeState)
+                                .padding(
+                                    start = innerPadding.calculateStartPadding(direction),
+                                    top = innerPadding.calculateTopPadding(),
+                                    end = innerPadding.calculateEndPadding(direction)
+                                )
+                        ) { page ->
                         when (page) {
                             0 -> ChatListPane(
                                 sharedTransitionScope = sharedTransitionScope,
@@ -333,18 +353,47 @@ fun HomeScreen(
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 }
                             )
-                            2 -> CallsPane(
+                            else -> CallsPane(
                                 onShowSnackbar = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 }
                             )
-                            else -> Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = spacing.base, vertical = spacing.sm),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
+                        }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showProfile,
+                enter = slideInHorizontally(tween(260)) { it } + fadeIn(tween(200)),
+                exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(180))
+            ) {
+                BackHandler { showProfile = false }
+                Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
+                    AuroraBackground {
+                        Box(Modifier.fillMaxSize()) {
+                            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(onClick = { showProfile = false }) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali", tint = colors.textPrimary)
+                                    }
+                                    Text(
+                                        text = stringResource(R.string.nav_profile),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = colors.textPrimary
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = spacing.base, vertical = spacing.sm),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
                                 ProfileSettingsPane(
                                     uiState = uiState,
                                     onChangeAvatar = {
@@ -363,8 +412,13 @@ fun HomeScreen(
                                     },
                                     onLogout = { viewModel.logout(onLoggedOut) }
                                 )
-                                Spacer(Modifier.height(spacing.xxl))
+                                    Spacer(Modifier.height(spacing.xxl))
+                                }
                             }
+                            PillSnackbarHost(
+                                snackbarHostState,
+                                Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                            )
                         }
                     }
                 }
@@ -391,7 +445,9 @@ private fun PremiumHeader(
     tabLabel: String,
     displayName: String?,
     username: String?,
-    socketState: SocketState
+    socketState: SocketState,
+    avatarKey: String?,
+    onOpenProfile: () -> Unit
 ) {
     val colors = LNTheme.colors
 
@@ -453,8 +509,8 @@ private fun PremiumHeader(
 
         Text(
             text = greeting,
-            style = MaterialTheme.typography.titleMedium,
-            color = Color.White.copy(alpha = 0.72f)
+            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            color = Color.White.copy(alpha = 0.92f)
         )
         Text(
             text = "Hai, $firstName",
@@ -466,6 +522,11 @@ private fun PremiumHeader(
 
         Spacer(Modifier.height(12.dp))
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
         Surface(
             shape = LNTheme.shapes.pill,
             color = Color.White.copy(alpha = 0.14f),
@@ -497,6 +558,25 @@ private fun PremiumHeader(
                     )
                 }
             }
+        }
+        val profileLabel = stringResource(R.string.nav_profile)
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.16f))
+                .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                .clickable(onClickLabel = profileLabel) { onOpenProfile() }
+                .testTag("nav_profile"),
+            contentAlignment = Alignment.Center
+        ) {
+            UserAvatar(
+                name = displayName ?: username ?: profileLabel,
+                avatarKey = avatarKey,
+                size = 48.dp,
+                showOnlineDot = false
+            )
+        }
         }
     }
 }
@@ -570,6 +650,7 @@ private fun ConnectionStatusPill(socketState: SocketState) {
 
 @Composable
 private fun FloatingPillBottomBar(
+    hazeState: HazeState,
     tabs: List<HomeNavTab>,
     currentPage: Int,
     pageOffsetFraction: Float,
@@ -584,27 +665,30 @@ private fun FloatingPillBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = if (colors.isDark) colors.outlineStrong else colors.outlineStrong,
-                    shape = LNTheme.shapes.pill
-                ),
-            shape = LNTheme.shapes.pill,
-            color = colors.glassBackground,
-            tonalElevation = if (colors.isDark) 6.dp else 0.dp,
-            shadowElevation = if (colors.isDark) 18.dp else 8.dp
+                .clip(LNTheme.shapes.pill)
+                .hazeEffect(
+                    state = hazeState,
+                    style = HazeStyle(
+                        backgroundColor = colors.background,
+                        tints = listOf(HazeTint(colors.glassBackground.copy(alpha = if (colors.isDark) 0.48f else 0.62f))),
+                        blurRadius = 28.dp,
+                        noiseFactor = 0.06f,
+                        fallbackTint = HazeTint(colors.glassBackground)
+                    )
+                )
+                .border(1.dp, colors.glassBorderBrush, LNTheme.shapes.pill)
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(6.dp)
+                    .padding(8.dp)
             ) {
                 val tabWidth = maxWidth / tabs.size
                 val tabWidthPx = with(density) { tabWidth.toPx() }
@@ -612,7 +696,7 @@ private fun FloatingPillBottomBar(
                 Box(
                     modifier = Modifier
                         .offset { IntOffset((tabWidthPx * continuousPosition).roundToInt(), 0) }
-                        .size(width = tabWidth, height = 50.dp)
+                        .size(width = tabWidth, height = 64.dp)
                         .clip(LNTheme.shapes.pill)
                         .background(colors.primaryBrush)
                 )
@@ -631,7 +715,7 @@ private fun FloatingPillBottomBar(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(50.dp)
+                                .height(64.dp)
                                 .clip(LNTheme.shapes.pill)
                                 .clickable { onSelect(index) }
                                 .minimumInteractiveComponentSize()
@@ -648,7 +732,7 @@ private fun FloatingPillBottomBar(
                                         contentDescription = stringResource(tab.labelRes),
                                         tint = contentColor,
                                         modifier = Modifier
-                                            .size(20.dp)
+                                            .size(28.dp)
                                             .scale(iconScale)
                                     )
                                     if (index == 0 && chatUnread > 0) {
@@ -673,7 +757,7 @@ private fun FloatingPillBottomBar(
                                 }
                                 Text(
                                     text = stringResource(tab.labelRes),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = contentColor,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                 )

@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.status
 
+import com.lnconnect.app.ui.theme.LocalBottomBarInset
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -172,7 +173,10 @@ fun StatusPane(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = spacing.base, vertical = spacing.sm),
+                contentPadding = PaddingValues(
+                    start = spacing.base, end = spacing.base, top = spacing.sm,
+                    bottom = spacing.sm + LocalBottomBarInset.current
+                ),
                 verticalArrangement = Arrangement.spacedBy(spacing.md)
             ) {
             item(key = "status_cards") {
