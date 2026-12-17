@@ -310,6 +310,16 @@ class ChatRoomViewModel @Inject constructor(
         }
     }
 
+    /** Hapus satu karakter utuh, termasuk emoji gabungan. */
+    fun deleteLastCharacter() {
+        val text = inputTextFlow.value
+        if (text.isEmpty()) return
+        val boundary = android.icu.text.BreakIterator.getCharacterInstance()
+        boundary.setText(text)
+        boundary.last()
+        onInputChange(text.substring(0, boundary.previous().coerceAtLeast(0)))
+    }
+
     fun appendEmoji(emoji: String) {
         onInputChange(inputTextFlow.value + emoji)
     }
@@ -410,7 +420,26 @@ class ChatRoomViewModel @Inject constructor(
         }
     }
 
+    private var forwardIds = emptyList<String>()
+
+    fun openForwardSelection(messages: List<MessageEntity>) {
+        val first = messages.firstOrNull() ?: return
+        openForwardPicker(first)
+        forwardIds = messages.map { it.id }
+    }
+
+    fun clearChat() {
+        viewModelScope.launch {
+            val message = when (val res = chatRepository.clearChat(chatId)) {
+                is ApiResult.Success -> "Chat dibersihkan"
+                is ApiResult.Error -> res.message
+            }
+            localFlagsFlow.update { it.copy(snackbarMessage = message) }
+        }
+    }
+
     fun openForwardPicker(message: MessageEntity) {
+        forwardIds = emptyList()
         localFlagsFlow.update { it.copy(selectedActionMessage = null, forwardingMessage = message) }
     }
 
@@ -420,13 +449,16 @@ class ChatRoomViewModel @Inject constructor(
 
     fun forwardMessageTo(targetChatIds: List<String>) {
         val msg = localFlagsFlow.value.forwardingMessage ?: return
+        val ids = forwardIds.ifEmpty { listOf(msg.id) }
         localFlagsFlow.update { it.copy(forwardingMessage = null) }
         viewModelScope.launch {
-            when (val res = chatRepository.forwardMessage(msg.id, targetChatIds)) {
-                is ApiResult.Success -> localFlagsFlow.update {
-                    it.copy(snackbarMessage = "Pesan diteruskan ke ${targetChatIds.size} chat")
-                }
-                is ApiResult.Error -> localFlagsFlow.update { it.copy(snackbarMessage = res.message) }
+            var error: String? = null
+            for (id in ids) {
+                val res = chatRepository.forwardMessage(id, targetChatIds)
+                if (res is ApiResult.Error) error = res.message
+            }
+            localFlagsFlow.update {
+                it.copy(snackbarMessage = error ?: "Pesan diteruskan ke ${targetChatIds.size} chat")
             }
         }
     }
@@ -758,6 +790,13 @@ class ChatRoomViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    fun saveReceivedSticker(source: Any, favorite: Boolean, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            val result = runCatching { stickerStore.saveFromMessage(source, favorite) }
+            onDone(if (result.isFailure) "Gagal menyimpan stiker" else if (favorite) "Ditambahkan ke favorit" else "Ditambahkan ke koleksi")
         }
     }
 

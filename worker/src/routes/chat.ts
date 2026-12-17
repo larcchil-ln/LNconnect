@@ -280,7 +280,7 @@ chatRoutes.get("/chats", async (c) => {
       }
 
       const lastMsg = await c.env.DB.prepare(
-        `SELECT m.id, m.sender_id, m.type, m.body, m.created_at
+        `SELECT m.id, m.sender_id, m.type, m.body, m.media_meta_json, m.created_at
          FROM messages m
          WHERE m.chat_id = ? AND m.deleted_at IS NULL AND m.created_at > ?
            AND (m.expires_at IS NULL OR m.expires_at > ?)
@@ -293,6 +293,7 @@ chatRoutes.get("/chats", async (c) => {
           sender_id: string;
           type: string;
           body: string;
+          media_meta_json: string | null;
           created_at: number;
         }>();
 
@@ -323,17 +324,17 @@ chatRoutes.get("/chats", async (c) => {
         .first<{ cnt: number }>();
 
       const pinRow = await c.env.DB.prepare(
-        `SELECT p.message_id, m.body, m.type
+        `SELECT p.message_id, m.body, m.type, m.media_meta_json
          FROM pins p
          JOIN messages m ON m.id = p.message_id
          WHERE p.chat_id = ? AND m.deleted_at IS NULL
          LIMIT 1`
       )
         .bind(chat.id)
-        .first<{ message_id: string; body: string; type: string }>();
+        .first<{ message_id: string; body: string; type: string; media_meta_json: string | null }>();
 
       const lastText = lastMsg
-        ? formatMediaPreview(lastMsg.type, lastMsg.body)
+        ? formatMediaPreview(lastMsg.type, lastMsg.body, lastMsg.media_meta_json)
         : null;
 
       return {
@@ -349,7 +350,7 @@ chatRoutes.get("/chats", async (c) => {
         member_count: chat.member_count,
         my_role: chat.my_role,
         pinned_message_id: pinRow?.message_id ?? null,
-        pinned_message_body: pinRow ? formatMediaPreview(pinRow.type, pinRow.body) : null,
+        pinned_message_body: pinRow ? formatMediaPreview(pinRow.type, pinRow.body, pinRow.media_meta_json) : null,
         peer_online: peerOnline,
         peer_last_seen: peerLastSeen,
         last_message_id: lastMsg?.id ?? null,
@@ -379,11 +380,11 @@ function whenStatus(stage: number): string {
   return "sent";
 }
 
-function formatMediaPreview(type: string, body: string): string {
+function formatMediaPreview(type: string, body: string, meta?: string | null): string {
   if (body && body.trim().length > 0) return body;
   switch (type) {
     case "image":
-      return "📷 Foto";
+      return /"is_?sticker"\s*:\s*true/i.test(meta ?? "") ? "😊 Stiker" : "📷 Foto";
     case "video":
       return "🎥 Video";
     case "audio":
@@ -524,6 +525,14 @@ chatRoutes.patch("/chats/:id/disappearing", async (c) => {
   );
 
   return c.json({ ok: true, disappearing_sec: parsed.data.disappearing_sec });
+});
+
+chatRoutes.post("/chats/:id/clear", async (c) => {
+  const { userId } = c.get("auth");
+  await c.env.DB.prepare("UPDATE chat_members SET cleared_at = ? WHERE chat_id = ? AND user_id = ?")
+    .bind(Date.now(), c.req.param("id"), userId)
+    .run();
+  return c.json({ ok: true });
 });
 
 chatRoutes.delete("/chats/:id", async (c) => {
@@ -770,7 +779,7 @@ chatRoutes.post("/messages", async (c) => {
     }
   }
   if (offlinePushIds.length > 0) {
-    const preview = formatMediaPreview(parsed.data.type, cleanBody);
+    const preview = formatMediaPreview(parsed.data.type, cleanBody, parsed.data.media_meta_json);
     await sendFcmDataToUsers(
       c.env,
       offlinePushIds,
@@ -980,7 +989,7 @@ chatRoutes.post("/messages/:id/pin", async (c) => {
   const { userId } = c.get("auth");
   const msgId = c.req.param("id");
   const msg = await c.env.DB.prepare(
-    `SELECT m.id, m.chat_id, m.type, m.body
+    `SELECT m.id, m.chat_id, m.type, m.body, m.media_meta_json
      FROM messages m
      JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
      WHERE m.id = ? AND m.deleted_at IS NULL`
@@ -996,7 +1005,7 @@ chatRoutes.post("/messages/:id/pin", async (c) => {
     c.env.DB.prepare("INSERT INTO pins (chat_id, message_id) VALUES (?, ?)").bind(msg.chat_id, msgId)
   ]);
 
-  const preview = formatMediaPreview(msg.type, msg.body);
+  const preview = formatMediaPreview(msg.type, msg.body, msg.media_meta_json);
   const members = await c.env.DB.prepare("SELECT user_id FROM chat_members WHERE chat_id = ?")
     .bind(msg.chat_id)
     .all<{ user_id: string }>();

@@ -1,5 +1,7 @@
 package com.lnconnect.app.data.api
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -96,10 +98,11 @@ data class BasicOkResponse(
 )
 
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 data class PatchMeRequest(
-    @SerialName("display_name") val displayName: String? = null,
-    val bio: String? = null,
-    @SerialName("avatar_key") val avatarKey: String? = null
+    @EncodeDefault(EncodeDefault.Mode.NEVER) @SerialName("display_name") val displayName: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val bio: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) @SerialName("avatar_key") val avatarKey: String? = null
 )
 
 @Serializable

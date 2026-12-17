@@ -73,6 +73,7 @@ import javax.inject.Singleton
 @Singleton
 class ChatRepository @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val mediaCache: com.lnconnect.app.data.media.MediaCache,
     private val chatApi: ChatApi,
     private val chatDao: ChatDao,
     private val authRepository: AuthRepository,
@@ -151,12 +152,14 @@ class ChatRepository @Inject constructor(
                         chatDao.updatePeerPresence(event.userId, event.online, event.lastSeen)
                     }
                     is WsEvent.ViewOnceOpened -> {
+                        evictMedia(event.messageId)
                         chatDao.markViewOnceOpened(event.messageId)
                     }
                     is WsEvent.MessageEdited -> {
                         chatDao.markMessageEdited(event.messageId, event.body, event.editedAt)
                     }
                     is WsEvent.MessageDeleted -> {
+                        evictMedia(event.messageId)
                         chatDao.markMessageDeleted(event.messageId, event.deletedAt)
                         refreshChats()
                     }
@@ -299,6 +302,7 @@ class ChatRepository @Inject constructor(
                     } else msg
                 }
                 chatDao.upsertMessages(enriched)
+                purgeHidden()
 
                 val myId = tokenStore.getTokens()?.userId
                 if (myId != null) {
@@ -454,9 +458,10 @@ class ChatRepository @Inject constructor(
             val resp = chatApi.deleteMessage(messageId, scopeStr)
             if (resp.isSuccessful) {
                 if (forEveryone) {
+                    evictMedia(messageId)
                     chatDao.markMessageDeleted(messageId, System.currentTimeMillis())
                 } else {
-                    chatDao.deleteMessageLocal(messageId)
+                    hideLocally(messageId)
                 }
                 refreshChats()
                 ApiResult.Success(Unit)
@@ -465,7 +470,7 @@ class ChatRepository @Inject constructor(
             }
         } catch (_: Exception) {
             if (!forEveryone) {
-                chatDao.deleteMessageLocal(messageId)
+                hideLocally(messageId)
                 ApiResult.Success(Unit)
             } else {
                 ApiResult.Error("Koneksi dibutuhkan untuk hapus untuk semua orang.")
@@ -690,6 +695,7 @@ class ChatRepository @Inject constructor(
                         isOutbox = false
                     )
                     chatDao.upsertMessage(synced)
+                    purgeHidden()
                     chatDao.removeOutbox(item.clientId)
                     chatDao.updateChatLastMessageStatus(listOf(synced.id), synced.status)
                 } else if (resp.code() in 400..499 && resp.code() != 401 && resp.code() != 429) {
@@ -777,7 +783,41 @@ class ChatRepository @Inject constructor(
         }
     }
 
+    private val hiddenPrefs by lazy { context.getSharedPreferences("hidden_messages", Context.MODE_PRIVATE) }
+
+    private suspend fun hideLocally(messageId: String) {
+        evictMedia(messageId)
+        hiddenPrefs.edit().putBoolean(messageId, true).apply()
+        chatDao.deleteMessageLocal(messageId)
+    }
+
+    private suspend fun purgeHidden() {
+        hiddenPrefs.all.keys.forEach { chatDao.deleteMessageLocal(it) }
+    }
+
+    suspend fun clearChat(chatId: String): ApiResult<Unit> {
+        return try {
+            val resp = chatApi.clearChat(chatId)
+            if (!resp.isSuccessful) return ApiResult.Error("Gagal membersihkan chat (${resp.code()})")
+            val appDirs = listOf(context.cacheDir.absolutePath, context.filesDir.absolutePath)
+            chatDao.getAllMessages(chatId).forEach { msg ->
+                msg.mediaKey?.let { mediaCache.evict(it); mediaHelper.deleteDownloaded(it) }
+                msg.localMediaPath?.takeIf { path -> appDirs.any { path.startsWith(it) } }?.let { java.io.File(it).delete() }
+            }
+            chatDao.clearChatMessages(chatId)
+            chatDao.getChatById(chatId)?.let { chatDao.upsertChat(it.copy(lastMessageText = null, lastMessageStatus = null)) }
+            ApiResult.Success(Unit)
+        } catch (_: Exception) {
+            ApiResult.Error("Koneksi dibutuhkan untuk membersihkan chat.")
+        }
+    }
+
+    private suspend fun evictMedia(messageId: String) {
+        chatDao.getMessageById(messageId)?.mediaKey?.let { mediaCache.evict(it) }
+    }
+
     suspend fun markViewOnceOpened(messageId: String) {
+        evictMedia(messageId)
         chatDao.markViewOnceOpened(messageId)
         runCatching { chatApi.markViewOnceOpened(messageId) }
     }
@@ -888,6 +928,7 @@ class ChatRepository @Inject constructor(
             isOutbox = false
         )
         chatDao.upsertMessage(entity)
+        purgeHidden()
 
         val isFromPeer = dto.senderId != myId
         val isCurrentlyOpen = openChatId == dto.chatId

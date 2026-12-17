@@ -1,5 +1,11 @@
 package com.lnconnect.app.ui.screens.status
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import android.net.Uri
+import java.io.File
+import com.lnconnect.app.ui.screens.media.CameraCaptureScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -124,6 +130,8 @@ fun StatusPane(
     val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    var showAdd by remember { mutableStateOf(false) }
+    var showCamera by remember { mutableStateOf(false) }
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -167,107 +175,16 @@ fun StatusPane(
                 contentPadding = PaddingValues(horizontal = spacing.base, vertical = spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(spacing.md)
             ) {
-            item(key = "my_status_card") {
-                val myGroup = uiState.myGroup
-                val user = uiState.currentUser
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(LNTheme.shapes.small)
-                                .clickable {
-                                    if (myGroup != null && myGroup.items.isNotEmpty()) {
-                                        onOpenStatusViewer(myGroup.userId)
-                                    } else {
-                                        viewModel.openTextComposer(true)
-                                    }
-                                }
-                                .padding(vertical = 4.dp)
-                                .testTag("my_status_row"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StatusRingAvatar(
-                                name = user?.displayName ?: "Saya",
-                                avatarKey = user?.avatarKey,
-                                itemCount = myGroup?.items?.size ?: 0,
-                                hasUnviewed = myGroup?.hasUnviewed == true,
-                                showPlusBadge = myGroup == null || myGroup.items.isEmpty(),
-                                size = 56.dp
-                            )
-                            Spacer(Modifier.width(spacing.md))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Status Saya",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (myGroup != null && myGroup.items.isNotEmpty()) {
-                                        "${myGroup.items.size} pembaruan • ${TimeFormatters.formatChatListTime(myGroup.latestAt)}"
-                                    } else {
-                                        "Ketuk untuk bagikan momen 24 jam"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.openTextComposer(true)
-                                },
-                                shape = LNTheme.shapes.pill,
-                                border = BorderStroke(1.dp, colors.outline),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("btn_new_text_status")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Create,
-                                    contentDescription = null,
-                                    tint = colors.iconPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Tulis Teks", color = colors.textPrimary)
-                            }
-
-                            Button(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    mediaPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                    )
-                                },
-                                shape = LNTheme.shapes.pill,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.primaryStart,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("btn_new_media_status")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PhotoLibrary,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Foto / Video")
-                            }
-                        }
+            item(key = "status_cards") {
+                val mine = uiState.myGroup?.takeIf { it.items.isNotEmpty() }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item {
+                        StatusCard(mine, if (mine == null) "Tambah status" else "Status saya",
+                            onClick = { if (mine != null) onOpenStatusViewer(mine.userId) else showAdd = true },
+                            onAdd = { showAdd = true })
+                    }
+                    items(uiState.recentGroups + uiState.viewedGroups, key = { it.userId }) { group ->
+                        StatusCard(group, group.displayName, onClick = { onOpenStatusViewer(group.userId) })
                     }
                 }
             }
@@ -302,44 +219,6 @@ fun StatusPane(
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            if (uiState.recentGroups.isNotEmpty()) {
-                item(key = "header_recent") {
-                    Text(
-                        text = "Pembaruan Terbaru",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primaryEnd,
-                        modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                    )
-                }
-                items(uiState.recentGroups, key = { "recent_${it.userId}" }) { group ->
-                    Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = AppMotion.standardSpring())) {
-                        StatusGroupRow(
-                            group = group,
-                            onClick = { onOpenStatusViewer(group.userId) }
-                        )
-                    }
-                }
-            }
-
-            if (uiState.viewedGroups.isNotEmpty()) {
-                item(key = "header_viewed") {
-                    Text(
-                        text = "Sudah Dilihat",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.textMuted,
-                        modifier = Modifier.padding(top = 6.dp, start = 4.dp)
-                    )
-                }
-                items(uiState.viewedGroups, key = { "viewed_${it.userId}" }) { group ->
-                    Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = AppMotion.standardSpring())) {
-                        StatusGroupRow(
-                            group = group,
-                            onClick = { onOpenStatusViewer(group.userId) }
-                        )
                     }
                 }
             }
@@ -390,6 +269,27 @@ fun StatusPane(
 
             item { Spacer(Modifier.height(92.dp)) }
         }
+        }
+    }
+
+    if (showAdd) {
+        AddStatusSheet(
+            onDismiss = { showAdd = false },
+            onText = { showAdd = false; viewModel.openTextComposer(true) },
+            onCamera = { showAdd = false; showCamera = true },
+            onGallery = {
+                showAdd = false
+                mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            },
+            onPick = { uri, video -> showAdd = false; viewModel.onVisualMediaPicked(uri, video) }
+        )
+    }
+    if (showCamera) {
+        Dialog(onDismissRequest = { showCamera = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            CameraCaptureScreen(
+                onCaptured = { path, video, _ -> showCamera = false; viewModel.onVisualMediaPicked(Uri.fromFile(File(path)), video) },
+                onClose = { showCamera = false }
+            )
         }
     }
 

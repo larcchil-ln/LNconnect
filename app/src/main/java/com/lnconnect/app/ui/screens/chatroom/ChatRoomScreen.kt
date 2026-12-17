@@ -1,5 +1,15 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import kotlinx.coroutines.delay
 import com.lnconnect.app.ui.components.rememberDeviceAuth
 import com.lnconnect.app.push.PushNotificationHelper
@@ -151,7 +161,7 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 
-@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ChatRoomScreen(
     sharedTransitionScope: SharedTransitionScope,
@@ -182,14 +192,25 @@ fun ChatRoomScreen(
     var showEmojiDrawer by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var showDeleteSelected by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
     var showBlockConfirm by remember { mutableStateOf(false) }
     var showInfo by rememberSaveable { mutableStateOf(initialShowInfo) }
     var showNewGroup by remember { mutableStateOf(false) }
     val lockedChats by ChatLockStore.locked.collectAsStateWithLifecycle()
     val unlockedChats by ChatLockStore.unlocked.collectAsStateWithLifecycle()
     val deviceAuth = rememberDeviceAuth()
+    var stickerPreview by remember { mutableStateOf<Any?>(null) }
+    val toastContext = androidx.compose.ui.platform.LocalContext.current
     var showStickerMakerSheet by remember { mutableStateOf(false) }
     var activeVideoLinkPreview by remember { mutableStateOf<LinkPreviewData?>(null) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.activity.compose.BackHandler(enabled = uiState.showInChatSearch) { viewModel.toggleInChatSearch(false) }
+    androidx.activity.compose.BackHandler(enabled = showEmojiDrawer) { showEmojiDrawer = false }
+    androidx.activity.compose.BackHandler(enabled = showInfo) { showInfo = false }
+    androidx.activity.compose.BackHandler(enabled = activeVideoLinkPreview != null) { activeVideoLinkPreview = null }
+    androidx.activity.compose.BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -366,7 +387,27 @@ fun ChatRoomScreen(
                 containerColor = Color.Transparent,
                 snackbarHost = { PillSnackbarHost(snackbarHostState) },
                 topBar = {
-                    Surface(
+                    val picked = uiState.messages.filter { it.id in selected }.sortedBy { it.createdAt }
+                    val one = picked.singleOrNull()
+                    if (selected.isNotEmpty()) SelectionTopBar(
+                        count = selected.size,
+                        onClose = { selected = emptySet() },
+                        onDelete = { showDeleteSelected = true },
+                        onForward = {
+                            viewModel.openForwardSelection(picked.filter { it.deletedAt == null && !it.viewOnce })
+                            selected = emptySet()
+                        },
+                        onReply = one?.let { m -> { viewModel.setReplyTo(m); selected = emptySet() } },
+                        onStar = one?.let { m -> { viewModel.toggleStarMessage(m); selected = emptySet() } },
+                        onCopy = one?.takeIf { it.body.isNotBlank() && !it.viewOnce }?.let { m -> {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("LNConnect", m.body))
+                            selected = emptySet()
+                            scope.launch { snackbarHostState.showSnackbar("Pesan disalin") }
+                            Unit
+                        } },
+                        onMore = one?.let { m -> { viewModel.openMessageActions(m); selected = emptySet() } }
+                    ) else Surface(
                         color = colors.surface.copy(alpha = 0.92f),
                         tonalElevation = 4.dp,
                         border = BorderStroke(0.5.dp, colors.outline)
@@ -483,13 +524,6 @@ fun ChatRoomScreen(
                                     }
                                 }
 
-                                IconButton(
-                                    onClick = { viewModel.toggleInChatSearch(!uiState.showInChatSearch) },
-                                    modifier = Modifier.testTag("chatroom_search_button")
-                                ) {
-                                    Icon(Icons.Rounded.Search, contentDescription = "Cari pesan", tint = colors.iconSecondary)
-                                }
-
                                 Box {
                                     IconButton(
                                         onClick = { showOverflowMenu = true },
@@ -501,6 +535,23 @@ fun ChatRoomScreen(
                                         expanded = showOverflowMenu,
                                         onDismissRequest = { showOverflowMenu = false }
                                     ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Cari") },
+                                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                viewModel.toggleInChatSearch(true)
+                                            },
+                                            modifier = Modifier.testTag("chatroom_search_button")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Bersihkan Chat") },
+                                            leadingIcon = { Icon(Icons.Rounded.CleaningServices, contentDescription = null) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                showClearConfirm = true
+                                            }
+                                        )
                                         if (isGroup) {
                                             DropdownMenuItem(
                                                 text = { Text("Info Grup") },
@@ -692,7 +743,13 @@ fun ChatRoomScreen(
                             LazyColumn(
                                 state = listState,
                                 reverseLayout = true,
-                                modifier = Modifier.fillMaxSize(),
+                                // Ketuk area chat menutup panel emoji (tanpa menelan ketukan).
+                                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                        if (waitForUpOrCancellation(PointerEventPass.Initial) != null) showEmojiDrawer = false
+                                    }
+                                },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
@@ -756,6 +813,16 @@ fun ChatRoomScreen(
 
                                         val replyTarget = msg.replyToId?.let { messagesById[it] }
 
+                                        if (selected.size == 1 && msg.id in selected && msg.deletedAt == null) {
+                                            Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), Alignment.Center) {
+                                                QuickReactionBar(
+                                                    onReact = { viewModel.reactToMessage(msg.id, it); selected = emptySet() },
+                                                    onMore = { viewModel.openMessageActions(msg); selected = emptySet() }
+                                                )
+                                            }
+                                        }
+
+                                        Box {
                                         SwipeToReplyBubble(
                                             message = msg,
                                             isGroupChat = isGroup,
@@ -773,9 +840,13 @@ fun ChatRoomScreen(
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 viewModel.setReplyTo(msg)
                                             },
+                                            onStickerClick = {
+                                                stickerPreview = msg.localMediaPath?.let { File(it) }?.takeIf { it.exists() }
+                                                    ?: msg.mediaKey?.let { MediaHelper.buildMediaRequestUrl(it) }
+                                            },
                                             onLongPress = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                viewModel.openMessageActions(msg)
+                                                selected = setOf(msg.id)
                                             },
                                             onReactEmoji = { emoji ->
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -820,6 +891,16 @@ fun ChatRoomScreen(
                                                 activeVideoLinkPreview = preview
                                             }
                                         )
+                                        if (selected.isNotEmpty()) {
+                                            val toggle = { selected = if (msg.id in selected) selected - msg.id else selected + msg.id }
+                                            Box(
+                                                Modifier
+                                                    .matchParentSize()
+                                                    .background(if (msg.id in selected) colors.primaryEnd.copy(alpha = 0.18f) else Color.Transparent)
+                                                    .combinedClickable(onClick = toggle, onLongClick = toggle)
+                                            )
+                                        }
+                                        }
                                     }
                                 }
 
@@ -966,7 +1047,10 @@ fun ChatRoomScreen(
                                 onValueChange = viewModel::onInputChange,
                                 placeholder = { Text("Tulis pesan...", color = colors.textMuted) },
                                 leadingIcon = {
-                                    IconButton(onClick = { showEmojiDrawer = !showEmojiDrawer }) {
+                                    IconButton(onClick = {
+                                        if (!showEmojiDrawer) focusManager.clearFocus()
+                                        showEmojiDrawer = !showEmojiDrawer
+                                    }) {
                                         Icon(
                                             imageVector = if (showEmojiDrawer) Icons.Rounded.Keyboard else Icons.Rounded.EmojiEmotions,
                                             contentDescription = "Emoji",
@@ -1003,6 +1087,7 @@ fun ChatRoomScreen(
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
+                                    .onFocusChanged { if (it.isFocused) showEmojiDrawer = false }
                                     .testTag("chatroom_message_input")
                             )
 
@@ -1063,6 +1148,7 @@ fun ChatRoomScreen(
                             builtInStickers = builtInStickers,
                             customStickers = customStickers,
                             onPickEmoji = viewModel::appendEmoji,
+                            onBackspace = viewModel::deleteLastCharacter,
                             onSendSticker = { sticker ->
                                 viewModel.sendSticker(sticker)
                             },
@@ -1131,6 +1217,20 @@ fun ChatRoomScreen(
         )
     }
 
+    stickerPreview?.let { source ->
+        ModalBottomSheet(onDismissRequest = { stickerPreview = null }) {
+            val done: (String) -> Unit = { android.widget.Toast.makeText(toastContext, it, android.widget.Toast.LENGTH_SHORT).show() }
+            coil.compose.AsyncImage(source, "Stiker", Modifier.size(180.dp).align(Alignment.CenterHorizontally))
+            listOf(true to "Tambah ke favorit", false to "Tambah ke koleksi stiker").forEach { (favorite, label) ->
+                ListItem(headlineContent = { Text(label) }, modifier = Modifier.clickable {
+                    viewModel.saveReceivedSticker(source, favorite, done)
+                    stickerPreview = null
+                })
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
     if (showStickerMakerSheet) {
         StickerMakerSheet(
             onDismiss = { showStickerMakerSheet = false },
@@ -1166,6 +1266,39 @@ fun ChatRoomScreen(
         )
     }
 
+    if (showDeleteSelected) {
+        val picked = uiState.messages.filter { it.id in selected }
+        val canAll = picked.singleOrNull()?.let {
+            it.deletedAt == null && (it.senderId == uiState.currentUserId || (isGroup && chat?.myRole == "admin"))
+        } == true
+        fun remove(forEveryone: Boolean) {
+            picked.forEach { viewModel.deleteMessage(it, forEveryone) }
+            selected = emptySet()
+            showDeleteSelected = false
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDeleteSelected = false },
+            title = { Text("Hapus ${picked.size} pesan?") },
+            confirmButton = {
+                androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.End) {
+                    if (canAll) androidx.compose.material3.TextButton({ remove(true) }) { Text("Hapus untuk semua orang") }
+                    androidx.compose.material3.TextButton({ remove(false) }) { Text("Hapus untuk saya") }
+                    androidx.compose.material3.TextButton({ showDeleteSelected = false }) { Text("Batal") }
+                }
+            }
+        )
+    }
+    if (showClearConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("Bersihkan chat?") },
+            text = { Text("Semua pesan dan media chat ini akan dihapus dari HP kamu.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton({ viewModel.clearChat(); showClearConfirm = false }) { Text("Bersihkan") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton({ showClearConfirm = false }) { Text("Batal") } }
+        )
+    }
     val actionMsg = uiState.selectedActionMessage
     if (actionMsg != null) {
         MessageActionSheet(

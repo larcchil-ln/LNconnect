@@ -7,6 +7,7 @@ const ALLOWED_MIME_EXT: Record<string, string> = {
   "image/jpg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
+  "image/gif": "gif",
   "video/mp4": "mp4",
   "video/quicktime": "mov",
   "audio/mp4": "m4a",

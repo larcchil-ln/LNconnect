@@ -122,6 +122,7 @@ dependencies {
   implementation(libs.androidx.exifinterface)
   implementation(libs.coil.compose)
   implementation(libs.coil.video)
+  implementation(libs.coil.gif)
   implementation(libs.hilt.android)
   implementation(libs.androidx.hilt.navigation.compose)
   implementation(libs.kotlinx.coroutines.android)

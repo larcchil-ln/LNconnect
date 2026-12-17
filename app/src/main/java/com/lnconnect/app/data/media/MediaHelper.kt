@@ -58,19 +58,9 @@ class MediaHelper @Inject constructor(
             FileOutputStream(rawTemp).use { output -> input.copyTo(output) }
         } ?: error("Tidak dapat membaca gambar.")
 
-        val rotation = runCatching {
-            ExifInterface(rawTemp.absolutePath).let { exif ->
-                when (exif.getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-                )) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            }
-        }.getOrDefault(0f)
+        val exif = runCatching { ExifInterface(rawTemp.absolutePath) }.getOrNull()
+        val rotation = exif?.rotationDegrees?.toFloat() ?: 0f
+        val flipped = exif?.isFlipped == true
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(rawTemp.absolutePath, bounds)
@@ -88,7 +78,7 @@ class MediaHelper @Inject constructor(
             ?: error("Gagal memproses gambar.")
         rawTemp.delete()
 
-        val scaledAndRotated = transformBitmap(decoded, maxEdgePx, rotation)
+        val scaledAndRotated = transformBitmap(decoded, maxEdgePx, rotation, flipped)
         if (scaledAndRotated !== decoded) {
             decoded.recycle()
         }
@@ -184,6 +174,10 @@ class MediaHelper @Inject constructor(
                 fileName = originalName
             )
         )
+    }
+
+    fun deleteDownloaded(mediaKey: String) {
+        downloadDir.listFiles()?.filter { it.name.startsWith("${mediaKey.hashCode()}_") }?.forEach { it.delete() }
     }
 
     suspend fun downloadMediaToCache(mediaKey: String, fileNameHint: String? = null): File? =
@@ -344,12 +338,13 @@ class MediaHelper @Inject constructor(
         }.getOrNull()
     }
 
-    private fun transformBitmap(src: Bitmap, maxEdge: Int, rotationDeg: Float): Bitmap {
+    private fun transformBitmap(src: Bitmap, maxEdge: Int, rotationDeg: Float, flipped: Boolean = false): Bitmap {
         val largest = max(src.width, src.height)
         val scale = if (largest > maxEdge) maxEdge.toFloat() / largest.toFloat() else 1f
-        if (scale == 1f && rotationDeg == 0f) return src
+        if (scale == 1f && rotationDeg == 0f && !flipped) return src
         val matrix = Matrix().apply {
             if (scale < 1f) postScale(scale, scale)
+            if (flipped) postScale(-1f, 1f)
             if (rotationDeg != 0f) postRotate(rotationDeg)
         }
         return Bitmap.createBitmap(

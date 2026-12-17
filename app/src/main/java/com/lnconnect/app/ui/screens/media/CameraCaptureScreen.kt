@@ -193,7 +193,8 @@ fun CameraCaptureScreen(
                 }
                 // PreviewView otomatis me-mirror kamera depan; balik lagi supaya
                 // tampilan sama persis dengan hasil foto/video yang dikirim.
-                previewView.scaleX = if (useFrontCamera) -1f else 1f
+                // Kamera depan tampil seperti cermin; hasil foto/video ikut di-mirror.
+                previewView.scaleX = 1f
                 val previewBuilder = Preview.Builder()
                 if (isVideoMode) {
                     previewBuilder.setResolutionSelector(
@@ -216,7 +217,11 @@ fun CameraCaptureScreen(
                         )
                         .setTargetVideoEncodingBitRate(if (isVideoNoteMode) 3_000_000 else 5_000_000)
                         .build()
-                    val vc = VideoCapture.withOutput(recorder)
+                    val vc = VideoCapture.Builder(recorder)
+                        .setMirrorMode(
+                            androidx.camera.core.MirrorMode.MIRROR_MODE_ON_FRONT_ONLY
+                        )
+                        .build()
                     videoCapture = vc
                     imageCapture = null
                     provider.bindToLifecycle(lifecycleOwner, selector, preview, vc)
@@ -509,7 +514,9 @@ fun CameraCaptureScreen(
                         if (!isVideoMode) {
                             val ic = imageCapture ?: return@clickable
                             val outFile = File(outDir, "cam_${UUID.randomUUID()}.jpg")
-                            val opts = ImageCapture.OutputFileOptions.Builder(outFile).build()
+                            val opts = ImageCapture.OutputFileOptions.Builder(outFile)
+                                .setMetadata(ImageCapture.Metadata().apply { isReversedHorizontal = useFrontCamera })
+                                .build()
                             ic.takePicture(
                                 opts,
                                 ContextCompat.getMainExecutor(context),

@@ -328,7 +328,9 @@ fun MessageMediaContent(
                         val barWidth = (slot * 0.58f).coerceAtLeast(3f)
                         bars.forEachIndexed { idx, amp ->
                             val frac = (idx + 0.5f) / count.toFloat()
-                            val h = (size.height * (amp / 100f)).coerceAtLeast(4f)
+                            // Pesan lama dengan amplitudo kecil ikut diperbesar saat digambar.
+                            val peak = bars.max().coerceAtLeast(20)
+                            val h = (size.height * (amp.toFloat() / peak)).coerceAtLeast(4f)
                             val y = (size.height - h) / 2f
                             drawRoundRect(
                                 color = if (frac <= progress) activeBarColor else idleBarColor,

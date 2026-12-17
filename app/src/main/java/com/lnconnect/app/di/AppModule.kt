@@ -66,7 +66,8 @@ object AppModule {
     fun provideOkHttpClient(
         dynamicBaseUrlInterceptor: DynamicBaseUrlInterceptor,
         authHeaderInterceptor: AuthHeaderInterceptor,
-        tokenRefreshAuthenticator: TokenRefreshAuthenticator
+        tokenRefreshAuthenticator: TokenRefreshAuthenticator,
+        mediaCache: com.lnconnect.app.data.media.MediaCache
     ): OkHttpClient {
         val logging = HttpLoggingInterceptor().apply {
             // Never log headers/bodies to keep tokens and passwords out of logs
@@ -75,6 +76,7 @@ object AppModule {
         }
         return OkHttpClient.Builder()
             .dns(LnDns)
+            .addInterceptor(mediaCache)
             .addInterceptor(dynamicBaseUrlInterceptor)
             .addInterceptor(authHeaderInterceptor)
             .authenticator(tokenRefreshAuthenticator)
@@ -93,7 +95,13 @@ object AppModule {
     ): ImageLoader {
         return ImageLoader.Builder(context)
             .okHttpClient(okHttpClient)
-            .components { add(VideoFrameDecoder.Factory()) }
+            .diskCache(null) // MediaCache sudah menyimpan di disk
+            .respectCacheHeaders(false)
+            .components {
+                add(VideoFrameDecoder.Factory())
+                if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory())
+                else add(coil.decode.GifDecoder.Factory())
+            }
             .crossfade(true)
             .build()
     }

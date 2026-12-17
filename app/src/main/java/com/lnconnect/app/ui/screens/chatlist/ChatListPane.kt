@@ -957,13 +957,10 @@ private fun SwipeableChatRow(
                                     MessageStatusTick(statusName = chat.lastMessageStatus)
                                     Spacer(Modifier.width(4.dp))
                                 }
-                                Text(
-                                    text = chat.lastMessageText ?: "Belum ada pesan",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (chat.unreadCount > 0) FontWeight.Medium else FontWeight.Normal,
+                                MessagePreviewText(
+                                    raw = chat.lastMessageText ?: "Belum ada pesan",
                                     color = if (chat.unreadCount > 0) colors.textPrimary else colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    weight = if (chat.unreadCount > 0) FontWeight.Medium else FontWeight.Normal
                                 )
                             }
                         }

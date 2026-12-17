@@ -49,7 +49,8 @@ data class StickerItem(
 
 @Singleton
 class StickerStore @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val okHttpClient: okhttp3.OkHttpClient
 ) {
     private val builtInDir: File
         get() = File(context.filesDir, "stickers/builtin_v1").apply { mkdirs() }
@@ -89,8 +90,8 @@ class StickerStore @Inject constructor(
             .orEmpty()
 
         val custom = customDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase(Locale.US) in setOf("png", "webp") }
-            ?.sortedByDescending { it.lastModified() }
+            ?.filter { it.isFile && it.extension.lowercase(Locale.US) in setOf("png", "webp", "gif") }
+            ?.sortedWith(compareByDescending<File> { it.name.startsWith("favorit_") }.thenByDescending { it.lastModified() })
             ?.map { file ->
                 StickerItem(
                     id = "custom_${file.nameWithoutExtension}",
@@ -107,7 +108,8 @@ class StickerStore @Inject constructor(
     }
 
     suspend fun prepareStickerForSend(sticker: StickerItem): PreparedMedia = withContext(Dispatchers.IO) {
-        val copyFile = File(outDir, "stk_${UUID.randomUUID()}.png")
+        val ext = sticker.file.extension.lowercase(Locale.US).ifBlank { "png" }
+        val copyFile = File(outDir, "stk_${UUID.randomUUID()}.$ext")
         sticker.file.copyTo(copyFile, overwrite = true)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(copyFile.absolutePath, bounds)
@@ -115,13 +117,13 @@ class StickerStore @Inject constructor(
         val h = bounds.outHeight.takeIf { it > 0 } ?: STICKER_PX
         PreparedMedia(
             file = copyFile,
-            mime = "image/png",
+            mime = "image/$ext",
             meta = MediaMeta(
                 width = w,
                 height = h,
                 size = copyFile.length(),
-                mime = "image/png",
-                fileName = "${sticker.label}.png",
+                mime = "image/$ext",
+                fileName = "${sticker.label}.$ext",
                 isSticker = true,
                 stickerPack = sticker.packName
             )
@@ -154,7 +156,7 @@ class StickerStore @Inject constructor(
                     val lower = name.lowercase(Locale.US)
                     val isHidden = name.contains("__MACOSX") || name.substringAfterLast('/').startsWith(".")
                     val isSupportedImage = !entry.isDirectory &&
-                        (lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".jpg") || lower.endsWith(".jpeg"))
+                        (lower.endsWith(".gif") || lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".jpg") || lower.endsWith(".jpeg"))
                     if (isSupportedImage && !isHidden) {
                         val baos = ByteArrayOutputStream()
                         var total = 0
@@ -226,7 +228,35 @@ class StickerStore @Inject constructor(
         }
     }
 
+    /** Menyimpan stiker dari pesan (path lokal atau URL), ke koleksi atau favorit. */
+    suspend fun saveFromMessage(source: Any, favorite: Boolean) = withContext(Dispatchers.IO) {
+        val bytes = when (source) {
+            is File -> source.readBytes()
+            else -> okHttpClient.newCall(okhttp3.Request.Builder().url(source.toString()).build()).execute().use {
+                check(it.isSuccessful) { "Gagal mengunduh stiker." }
+                it.body!!.bytes()
+            }
+        }
+        saveNormalizedStickerBytes(bytes, if (favorite) "favorit" else "stiker") ?: error("Format stiker tidak didukung.")
+        reloadStickers()
+    }
+
+    /** "gif"/"webp" bila beranimasi; null untuk gambar diam. */
+    private fun animatedExtension(b: ByteArray): String? {
+        fun tag(at: Int, t: String) = b.size >= at + t.length && t.indices.all { b[at + it] == t[it].code.toByte() }
+        return when {
+            tag(0, "GIF8") -> "gif"
+            tag(0, "RIFF") && tag(8, "WEBPVP8X") && b.size > 20 && (b[20].toInt() and 0x02) != 0 -> "webp"
+            else -> null
+        }
+    }
+
     private fun saveNormalizedStickerBytes(bytes: ByteArray, labelHint: String): File? {
+        animatedExtension(bytes)?.let { ext ->
+            // Simpan byte asli: menggambar ulang ke Bitmap akan menghilangkan animasi.
+            if (bytes.size > MAX_ENTRY_BYTES) return null
+            return File(customDir, "${labelHint.take(16)}_${UUID.randomUUID().toString().take(6)}.$ext").apply { writeBytes(bytes) }
+        }
         val decoded = decodeSampled(bytes, STICKER_PX) ?: return null
         val scale = min(
             STICKER_PX.toFloat() / decoded.width.coerceAtLeast(1),

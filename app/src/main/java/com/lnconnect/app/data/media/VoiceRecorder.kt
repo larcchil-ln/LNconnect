@@ -132,7 +132,7 @@ class VoiceRecorder @Inject constructor(
             return null
         }
 
-        val normalized = downsampleWaveform(collectedAmps, targetBars = 28)
+        val normalized = stretchWaveform(downsampleWaveform(collectedAmps, targetBars = 28))
         return RecordedVoiceNote(
             file = file,
             durationMs = totalMs,
@@ -149,7 +149,7 @@ class VoiceRecorder @Inject constructor(
         sampleJob = scope.launch {
             while (isActive && _state.value.isRecording && !_state.value.isPaused) {
                 val rawAmp = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
-                val level = ((rawAmp / 32767f) * 100f).roundToInt().coerceIn(8, 100)
+                val level = (kotlin.math.sqrt(rawAmp / 32767f) * 100f).roundToInt().coerceIn(8, 100)
                 collectedAmps.add(level)
                 val elapsed = accumulatedMs + (System.currentTimeMillis() - activeStartMs).coerceAtLeast(0L)
                 _state.update {
@@ -179,6 +179,15 @@ class VoiceRecorder @Inject constructor(
         _state.value = VoiceRecordState()
     }
 
+    /** Regangkan ke rentang 8..100; rekaman yang hening tetap datar. */
+    private fun stretchWaveform(bars: List<Int>): List<Int> {
+        val peak = bars.maxOrNull() ?: return bars
+        if (peak <= 15) return bars
+        val floor = bars.minOrNull() ?: 0
+        val span = (peak - floor).coerceAtLeast(20)
+        return bars.map { (8 + (it - floor) * 92 / span).coerceIn(8, 100) }
+    }
+
     private fun downsampleWaveform(samples: List<Int>, targetBars: Int): List<Int> {
         if (samples.isEmpty()) return List(targetBars) { 25 }
         if (samples.size <= targetBars) return samples
@@ -186,7 +195,7 @@ class VoiceRecorder @Inject constructor(
         return List(targetBars) { idx ->
             val start = (idx * step).toInt().coerceIn(0, samples.lastIndex)
             val end = (((idx + 1) * step).toInt()).coerceIn(start + 1, samples.size)
-            samples.subList(start, end).average().roundToInt().coerceIn(10, 100)
+            samples.subList(start, end).max().coerceIn(10, 100)
         }
     }
 }

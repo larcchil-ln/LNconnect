@@ -87,6 +87,7 @@ fun SwipeToReplyBubble(
     isGroupedBottom: Boolean = false,
     onSwipeReply: () -> Unit,
     onLongPress: () -> Unit,
+    onStickerClick: () -> Unit = {},
     onReactEmoji: (String) -> Unit,
     onClickReplyQuote: (String) -> Unit,
     onRetryFailed: () -> Unit,
@@ -179,7 +180,7 @@ fun SwipeToReplyBubble(
                     modifier = Modifier
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                         .combinedClickable(
-                            onClick = { if (isFailed) onRetryFailed() },
+                            onClick = { if (isFailed) onRetryFailed() else onStickerClick() },
                             onLongClick = onLongPress
                         )
                         .testTag("sticker_bubble_${message.id}")

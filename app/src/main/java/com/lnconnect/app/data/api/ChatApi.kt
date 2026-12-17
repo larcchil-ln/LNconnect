@@ -41,6 +41,9 @@ interface ChatApi {
         @Body request: DisappearingRequest
     ): Response<BasicOkResponse>
 
+    @retrofit2.http.POST("api/chats/{id}/clear")
+    suspend fun clearChat(@Path("id") chatId: String): Response<BasicOkResponse>
+
     @DELETE("api/chats/{id}")
     suspend fun deleteChat(@Path("id") chatId: String): Response<BasicOkResponse>
 

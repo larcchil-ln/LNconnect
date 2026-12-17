@@ -1,5 +1,8 @@
 package com.lnconnect.app.ui.screens.home
 
+import com.lnconnect.app.ui.components.AvatarCropDialog
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -152,11 +155,18 @@ fun HomeScreen(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
     val selectedTab = pagerState.currentPage
 
+    var cropUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            viewModel.uploadAvatar(uri)
+            cropUri = uri
+        }
+    }
+    cropUri?.let { source ->
+        AvatarCropDialog(source, onDismiss = { cropUri = null }) {
+            cropUri = null
+            viewModel.uploadAvatar(it)
         }
     }
 

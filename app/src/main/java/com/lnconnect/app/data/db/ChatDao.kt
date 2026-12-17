@@ -144,6 +144,9 @@ interface ChatDao {
     @Query("DELETE FROM messages WHERE expiresAt IS NOT NULL AND expiresAt <= :nowMs")
     suspend fun deleteExpiredMessages(nowMs: Long)
 
+    @Query("SELECT * FROM messages WHERE chatId = :chatId")
+    suspend fun getAllMessages(chatId: String): List<MessageEntity>
+
     @Query("DELETE FROM messages WHERE chatId = :chatId")
     suspend fun clearChatMessages(chatId: String)
 
@@ -186,7 +189,7 @@ interface ChatDao {
         enqueueOutbox(outbox)
         val previewText = message.body.ifBlank {
             when (message.type) {
-                "image" -> "📷 Foto"
+                "image" -> if (message.mediaMetaJson?.contains(Regex("\"is_?sticker\"\\s*:\\s*true", RegexOption.IGNORE_CASE)) == true) "😊 Stiker" else "📷 Foto"
                 "video" -> "🎥 Video"
                 "audio" -> "🎤 Pesan suara"
                 "file" -> "📎 Dokumen"

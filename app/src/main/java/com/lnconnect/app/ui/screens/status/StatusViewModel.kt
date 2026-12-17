@@ -137,9 +137,9 @@ class StatusViewModel @Inject constructor(
         internalState.update { it.copy(showTextComposer = show) }
     }
 
-    fun onVisualMediaPicked(uri: Uri) {
+    fun onVisualMediaPicked(uri: Uri, videoHint: Boolean? = null) {
         val mime = context.contentResolver.getType(uri).orEmpty()
-        val isVideo = mime.startsWith("video/")
+        val isVideo = videoHint ?: mime.startsWith("video/")
         internalState.update {
             it.copy(pendingMedia = PendingStatusMedia(uri = uri, isVideo = isVideo))
         }

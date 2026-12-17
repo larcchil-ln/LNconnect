@@ -61,6 +61,7 @@ sealed interface SessionStatus {
 
 @Singleton
 class AuthRepository @Inject constructor(
+    private val mediaCache: com.lnconnect.app.data.media.MediaCache,
     private val authApi: AuthApi,
     private val tokenStore: CryptoTokenStore,
     private val preferencesStore: PreferencesStore,
@@ -373,6 +374,7 @@ class AuthRepository @Inject constructor(
 
     private suspend fun clearLocalSession() {
         tokenStore.clear()
+        mediaCache.clear()
         userDao.clearCurrentUser()
         _sessionStatus.value = SessionStatus.Unauthenticated
     }

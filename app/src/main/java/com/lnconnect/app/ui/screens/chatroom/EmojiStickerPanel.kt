@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -67,6 +68,7 @@ fun EmojiStickerPanel(
     builtInStickers: List<StickerItem>,
     customStickers: List<StickerItem>,
     onPickEmoji: (String) -> Unit,
+    onBackspace: () -> Unit,
     onSendSticker: (StickerItem) -> Unit,
     onOpenStickerMaker: () -> Unit,
     onImportStickerImage: () -> Unit,
@@ -127,6 +129,14 @@ fun EmojiStickerPanel(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
+                }
+                if (selectedTab == 0) {
+                    androidx.compose.material3.IconButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onBackspace()
+                    }) {
+                        Icon(Icons.Rounded.Backspace, contentDescription = "Hapus", tint = colors.iconPrimary)
                     }
                 }
             }

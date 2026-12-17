@@ -7,8 +7,8 @@ import { pushToUserHub } from "../lib/realtime";
 import type { AppVariables, Env } from "../types";
 
 const patchMeSchema = z.object({
-  display_name: z.string().trim().min(2).max(40).optional(),
-  bio: z.string().trim().max(160).optional(),
+  display_name: z.string().trim().min(2).max(40).nullish(),
+  bio: z.string().trim().max(160).nullish(),
   avatar_key: z.string().trim().max(200).nullable().optional()
 });
 
