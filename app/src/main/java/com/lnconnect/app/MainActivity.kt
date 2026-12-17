@@ -2,6 +2,7 @@ package com.lnconnect.app
 
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -71,6 +72,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Android 12+: auto-enter PiP harus sudah dipasang SEBELUM pengguna menekan Home / gestur
+            // pindah app. Memanggil enterPictureInPictureMode() baru saat onUserLeaveHint sering terlambat
+            // (tidak muncul di Android 15/16 dengan navigasi gestur).
+            val pipEligible = activeCall?.let {
+                it.kind == "video" && (it.phase == CallPhase.CONNECTED || it.phase == CallPhase.CONNECTING)
+            } == true
+            LaunchedEffect(pipEligible) { updatePipParams(pipEligible) }
+
             val isDark = when (prefs.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.DARK -> true
@@ -132,6 +141,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // Android 12+ memakai auto-enter (lihat updatePipParams). Cara lama hanya untuk Android 8-11.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         val active = callManager.activeCall.value
         if (active != null && active.kind == "video" &&
             (active.phase == CallPhase.CONNECTED || active.phase == CallPhase.CONNECTING)
@@ -156,16 +167,26 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(PushNotificationHelper.EXTRA_OPEN_CHAT_ID)
     }
 
-    private fun enterVideoPipIfSupported() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val builder = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(9, 16))
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                builder.setAutoEnterEnabled(true)
-            }
-            runCatching {
-                enterPictureInPictureMode(builder.build())
-            }
+    private fun pipSupported(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(9, 16))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
         }
+        return builder.build()
+    }
+
+    /** Pasang / cabut auto-enter PiP sesuai status video call (aktif hanya saat video call berlangsung). */
+    private fun updatePipParams(eligible: Boolean) {
+        if (!pipSupported()) return
+        runCatching { setPictureInPictureParams(buildPipParams(eligible)) }
+    }
+
+    private fun enterVideoPipIfSupported() {
+        if (!pipSupported() || isInPictureInPictureMode) return
+        runCatching { enterPictureInPictureMode(buildPipParams(true)) }
     }
 }
