@@ -193,7 +193,6 @@ fun AuthScreen(
                     peek = uiState.passwordVisible,
                     sad = !uiState.formError.isNullOrBlank()
                 )
-                Spacer(Modifier.height(spacing.sm))
                 Spacer(Modifier.height(spacing.xl))
 
                 GlassCard(

@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.chatlist
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Lock
 import com.lnconnect.app.data.local.ChatLockStore
@@ -279,6 +280,56 @@ fun ChatListPane(
                             .focusRequester(searchFocusRequester)
                             .testTag("chat_search_input")
                     )
+                }
+            }
+        }
+
+        // Kontak terbaru (gaya "Let's Stay Connected")
+        val recentContacts = uiState.chats.filter { it.type == "dm" && !it.archived }.take(10)
+        if (uiState.filter == ChatFilter.ALL && uiState.searchQuery.isBlank() && recentContacts.isNotEmpty()) {
+            androidx.compose.foundation.lazy.LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .padding(top = spacing.sm),
+                contentPadding = PaddingValues(horizontal = spacing.base),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(recentContacts, key = { "recent_${it.id}" }) { chat ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(66.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                            .clickable { onOpenChat(chat.id) }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(62.dp)
+                                .border(
+                                    width = 2.dp,
+                                    color = if (chat.peerOnline) colors.online else colors.outlineStrong,
+                                    shape = CircleShape
+                                )
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            UserAvatar(
+                                name = chat.title,
+                                avatarKey = chat.peerAvatarKey,
+                                size = 50.dp,
+                                showOnlineDot = false
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = chat.title.trim().substringBefore(" "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -854,6 +905,8 @@ private fun SwipeableChatRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 2.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
                 .background(rowBgColor)
                 .combinedClickable(
                     onClick = onClick,
@@ -992,14 +1045,14 @@ private fun SwipeableChatRow(
                                         modifier = Modifier
                                             .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
                                             .clip(CircleShape)
-                                            .background(colors.primaryBrush)
+                                            .background(colors.accent)
                                             .padding(horizontal = 6.dp, vertical = 2.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
+                                            color = if (colors.isDark) Color.Black else Color.White,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
@@ -1010,13 +1063,6 @@ private fun SwipeableChatRow(
                 }
             }
 
-            if (showDivider) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 82.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = colors.outline.copy(alpha = if (colors.isDark) 0.32f else 0.45f)
-                )
-            }
         }
     }
 }

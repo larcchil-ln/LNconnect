@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import com.lnconnect.app.ui.components.glassStrokeBrush
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -398,7 +399,8 @@ fun ChatRoomScreen(
         return
     }
 
-    AuroraBackground {
+    // Cahaya latar diredam agar pesan lebih mudah dibaca
+    AuroraBackground(intensity = 0.35f) {
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
                 containerColor = Color.Transparent,
@@ -431,15 +433,19 @@ fun ChatRoomScreen(
                             }
                         }?.let { list -> { viewModel.shareMessages(list); selected = emptySet() } }
                     ) else Surface(
-                        color = colors.surface.copy(alpha = 0.92f),
-                        tonalElevation = 4.dp,
-                        border = BorderStroke(0.5.dp, colors.outline)
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        shape = LNTheme.shapes.card,
+                        color = colors.glassBackground,
+                        shadowElevation = if (colors.isDark) 8.dp else 3.dp,
+                        border = BorderStroke(1.dp, glassStrokeBrush())
                     ) {
-                        Column(modifier = Modifier.statusBarsPadding()) {
+                        Column {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconButton(
@@ -1014,7 +1020,7 @@ fun ChatRoomScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 12.dp, vertical = 4.dp),
-                                shape = LNTheme.shapes.small
+                                shape = LNTheme.shapes.medium
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1154,14 +1160,14 @@ fun ChatRoomScreen(
                                 },
                                 singleLine = false,
                                 maxLines = 5,
-                                shape = RoundedCornerShape(24.dp),
+                                shape = LNTheme.shapes.card,
                                 keyboardOptions = KeyboardOptions(
                                     capitalization = KeyboardCapitalization.Sentences,
                                     imeAction = ImeAction.Default
                                 ),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = colors.surface.copy(alpha = 0.92f),
-                                    unfocusedContainerColor = colors.surface.copy(alpha = 0.85f),
+                                    focusedContainerColor = colors.glassBackground,
+                                    unfocusedContainerColor = colors.glassBackground,
                                     focusedBorderColor = colors.primaryEnd.copy(alpha = 0.7f),
                                     unfocusedBorderColor = colors.outline,
                                     focusedTextColor = colors.textPrimary,

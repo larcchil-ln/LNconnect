@@ -22,7 +22,7 @@ private val Context.prefsDataStore: DataStore<Preferences> by preferencesDataSto
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val serverBaseUrl: String = BuildConfig.API_BASE,
-    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val themeMode: ThemeMode = ThemeMode.DARK,
     val accentPreset: AccentPreset = AccentPreset.FOREST_EMERALD,
     val dynamicColor: Boolean = false,
     val showNotificationPreview: Boolean = true
@@ -51,7 +51,7 @@ class PreferencesStore @Inject constructor(
             serverBaseUrl = effectiveUrl,
             themeMode = prefs[keyThemeMode]?.let {
                 runCatching { ThemeMode.valueOf(it) }.getOrNull()
-            } ?: ThemeMode.LIGHT,
+            } ?: ThemeMode.DARK,
             accentPreset = AccentPreset.fromKey(prefs[keyAccentPreset]),
             dynamicColor = prefs[keyDynamicColor] ?: false,
             showNotificationPreview = prefs[keyShowNotifPreview] ?: true

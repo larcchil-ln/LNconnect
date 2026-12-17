@@ -111,6 +111,12 @@ import com.lnconnect.app.ui.screens.status.StatusPane
 import com.lnconnect.app.ui.theme.AppMotion
 import com.lnconnect.app.ui.theme.LNTheme
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -265,9 +271,9 @@ fun HomeScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     chatListViewModel.openNewChatSheet(true)
                                 },
-                                containerColor = colors.primaryStart,
-                                contentColor = Color.White,
-                                shape = CircleShape,
+                                containerColor = colors.accent,
+                                contentColor = if (colors.isDark) Color.Black else Color.White,
+                                shape = RoundedCornerShape(22.dp),
                                 elevation = FloatingActionButtonDefaults.elevation(
                                     defaultElevation = 8.dp,
                                     pressedElevation = 12.dp
@@ -282,54 +288,14 @@ fun HomeScreen(
                         }
                     },
                     topBar = {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = spacing.base, vertical = spacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                with(sharedTransitionScope) {
-                                    LNConnectLogo(
-                                        size = 36.dp,
-                                        glowAlpha = 0.25f,
-                                        modifier = Modifier.sharedElement(
-                                            state = rememberSharedContentState(key = "ln_brand_logo"),
-                                            animatedVisibilityScope = animatedVisibilityScope
-                                        ),
-                                        contentDescriptionText = stringResource(R.string.cd_app_logo)
-                                    )
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    AnimatedContent(
-                                        targetState = selectedTab,
-                                        transitionSpec = {
-                                            (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 3 })
-                                                .togetherWith(fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 3 })
-                                        },
-                                        label = "topbar_title"
-                                    ) { tabIdx ->
-                                        Text(
-                                            text = stringResource(tabs[tabIdx].labelRes),
-                                            style = MaterialTheme.typography.headlineMedium,
-                                            color = colors.textPrimary
-                                        )
-                                    }
-                                    uiState.user?.let { user ->
-                                        Text(
-                                            text = "@${user.username}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.iconSecondary
-                                        )
-                                    }
-                                }
-                            }
-
-                            ConnectionStatusPill(socketState = uiState.socketState)
-                        }
+                        PremiumHeader(
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            tabLabel = stringResource(tabs[selectedTab].labelRes),
+                            displayName = uiState.user?.displayName,
+                            username = uiState.user?.username,
+                            socketState = uiState.socketState
+                        )
                     },
                     bottomBar = {
                         if (!useRail) {
@@ -401,6 +367,134 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private fun currentHour(): Int =
+    java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+
+private fun greetingForHour(hour: Int): String = when (hour) {
+    in 4..10 -> "Selamat pagi"
+    in 11..14 -> "Selamat siang"
+    in 15..17 -> "Selamat sore"
+    else -> "Selamat malam"
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun PremiumHeader(
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    tabLabel: String,
+    displayName: String?,
+    username: String?,
+    socketState: SocketState
+) {
+    val colors = LNTheme.colors
+
+    var hour by remember { mutableStateOf(currentHour()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            hour = currentHour()
+        }
+    }
+    val greeting = greetingForHour(hour)
+    val firstName = displayName
+        ?.trim()
+        ?.split(Regex("\\s+"))
+        ?.firstOrNull()
+        ?.takeIf { it.isNotBlank() }
+        ?: username?.takeIf { it.isNotBlank() }
+        ?: "Teman"
+
+    val headerShape = RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(headerShape)
+            .background(Brush.linearGradient(listOf(colors.primaryStart, colors.primaryEnd)))
+            .drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.92f, 0f),
+                        radius = size.width * 0.85f
+                    )
+                )
+            }
+            .statusBarsPadding()
+            .padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 24.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            with(sharedTransitionScope) {
+                LNConnectLogo(
+                    size = 34.dp,
+                    glowAlpha = 0.18f,
+                    modifier = Modifier.sharedElement(
+                        state = rememberSharedContentState(key = "ln_brand_logo"),
+                        animatedVisibilityScope = animatedVisibilityScope
+                    ),
+                    contentDescriptionText = stringResource(R.string.cd_app_logo)
+                )
+            }
+            ConnectionStatusPill(socketState = socketState)
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Text(
+            text = greeting,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White.copy(alpha = 0.72f)
+        )
+        Text(
+            text = "Hai, $firstName",
+            style = MaterialTheme.typography.displayMedium,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Surface(
+            shape = LNTheme.shapes.pill,
+            color = Color.White.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(colors.online)
+                )
+                Spacer(Modifier.width(8.dp))
+                AnimatedContent(
+                    targetState = tabLabel,
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 3 })
+                            .togetherWith(fadeOut(tween(140)) + slideOutVertically(tween(160)) { -it / 3 })
+                    },
+                    label = "header_tab_label"
+                ) { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White
+                    )
                 }
             }
         }

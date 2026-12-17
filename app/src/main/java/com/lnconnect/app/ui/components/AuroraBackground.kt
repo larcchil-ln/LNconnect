@@ -54,6 +54,7 @@ fun AuroraBackground(
     modifier: Modifier = Modifier,
     enableParticles: Boolean = false,
     enableTiltSensor: Boolean = false,
+    intensity: Float = 1f,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = LNTheme.colors
@@ -169,7 +170,7 @@ fun AuroraBackground(
             val activePhase = phaseState.value
             val w = size.width
             val h = size.height
-            val blobAlpha = if (colors.isDark) 0.22f else 0.08f
+            val blobAlpha = (if (colors.isDark) 0.22f else 0.08f) * intensity
 
             // Blob 1: Primary start top-left drifting
             val c1 = Offset(

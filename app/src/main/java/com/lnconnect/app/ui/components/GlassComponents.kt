@@ -82,6 +82,14 @@ import kotlin.math.roundToInt
 
 enum class ButtonMorphState { Idle, Loading, Success }
 
+/** Garis tepi kaca yang dipakai layar login dan ruang chat, supaya senada. */
+@Composable
+fun glassStrokeBrush(): Brush {
+    val colors = LNTheme.colors
+    return if (colors.isDark) colors.glassHighlightBrush
+    else Brush.linearGradient(listOf(colors.outline, colors.outline))
+}
+
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
@@ -94,7 +102,7 @@ fun GlassCard(
         modifier = modifier
             .border(
                 width = 1.dp,
-                brush = if (colors.isDark) colors.glassHighlightBrush else Brush.linearGradient(listOf(colors.outline, colors.outline)),
+                brush = glassStrokeBrush(),
                 shape = shape
             ),
         shape = shape,
@@ -481,8 +489,9 @@ fun ChatBubbleContainer(
     Box(
         modifier = modifier
             .drawWithContent {
-                val r = 18.dp.toPx()
-                val tightR = 7.dp.toPx()
+                // Dibatasi setengah tinggi agar bubble pendek tidak terlipat
+                val r = minOf(22.dp.toPx(), size.height / 2f)
+                val tightR = 8.dp.toPx()
                 val tailW = 8.dp.toPx()
                 val w = size.width
                 val h = size.height

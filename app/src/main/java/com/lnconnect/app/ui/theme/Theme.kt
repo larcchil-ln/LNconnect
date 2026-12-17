@@ -27,7 +27,7 @@ object LNTheme {
 
 @Composable
 fun LNConnectTheme(
-    themeMode: ThemeMode = ThemeMode.LIGHT,
+    themeMode: ThemeMode = ThemeMode.DARK,
     accentPreset: AccentPreset = AccentPreset.FOREST_EMERALD,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit

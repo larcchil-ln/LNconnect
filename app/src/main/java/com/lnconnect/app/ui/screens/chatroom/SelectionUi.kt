@@ -1,5 +1,8 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.BorderStroke
+import com.lnconnect.app.ui.components.glassStrokeBrush
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -29,8 +32,13 @@ fun SelectionTopBar(
     onMore: (() -> Unit)?,
     onShare: (() -> Unit)? = null
 ) {
-    Surface(color = LNTheme.colors.surface) {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(
+        color = LNTheme.colors.glassBackground,
+        shape = LNTheme.shapes.card,
+        border = BorderStroke(1.dp, glassStrokeBrush()),
+        modifier = Modifier.statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(4.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Action(Icons.AutoMirrored.Rounded.ArrowBack, "Batal", onClose)
             Text("$count", style = MaterialTheme.typography.titleLarge, color = LNTheme.colors.textPrimary, modifier = Modifier.weight(1f))
             onReply?.let { Action(Icons.AutoMirrored.Rounded.Reply, "Balas", it) }

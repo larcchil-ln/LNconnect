@@ -36,7 +36,7 @@ import com.lnconnect.app.ui.theme.LNTheme
 fun RevokedMessageBubble(text: String, isOutgoing: Boolean, onDeleteForMe: () -> Unit) {
     val colors = LNTheme.colors
     var menu by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(22.dp)
 
     Box(
         modifier = Modifier.fillMaxWidth(),
