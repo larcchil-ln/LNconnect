@@ -849,6 +849,7 @@ private fun ActiveCallScreen(
                         icon = when (call.audioRoute) {
                             CallAudioRoute.SPEAKER -> LnIcons.Speaker
                             CallAudioRoute.BLUETOOTH -> LnIcons.Bluetooth
+                            CallAudioRoute.BT_SPEAKER -> LnIcons.Bluetooth
                             CallAudioRoute.EARPIECE -> LnIcons.Phone
                         },
                         label = call.audioRoute.label,
