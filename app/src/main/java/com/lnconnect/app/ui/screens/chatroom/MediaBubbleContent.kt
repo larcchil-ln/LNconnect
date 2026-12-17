@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import androidx.compose.material.icons.rounded.MusicNote
 import android.graphics.Outline
 import android.net.Uri
 import android.view.LayoutInflater
@@ -271,7 +272,9 @@ fun MessageMediaContent(
             }
         }
 
-        "audio" -> {
+        "audio" -> if (meta?.waveform.isNullOrEmpty()) {
+            MusicAudioContent(message, meta, isOutgoing, playbackState, onToggleVoice, onSeekVoice)
+        } else {
             val isThisActive = playbackState.activeMessageId == message.id
             val isPlaying = isThisActive && playbackState.isPlaying
             val totalMs = if (isThisActive && playbackState.durationMs > 0L) {
@@ -386,6 +389,7 @@ fun MessageMediaContent(
             val badgeLabel = ext.takeIf { it.isNotBlank() && it.length <= 5 } ?: "FILE"
             val fileIcon = when (ext) {
                 "APK" -> Icons.Rounded.Android
+                in MusicExtensions -> Icons.Rounded.MusicNote
                 "ZIP", "RAR", "7Z" -> Icons.Rounded.FolderZip
                 "PDF" -> Icons.Rounded.PictureAsPdf
                 else -> Icons.Rounded.Description
@@ -431,7 +435,8 @@ fun MessageMediaContent(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "$badgeLabel • ${MediaHelper.formatFileSize(meta?.size ?: 0L)} • Ketuk buka",
+                            text = (if (ext in MusicExtensions) "Musik • " else "") +
+                                "$badgeLabel • ${MediaHelper.formatFileSize(meta?.size ?: 0L)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isOutgoing) Color.White.copy(alpha = 0.8f) else colors.textMuted,
                             maxLines = 1,

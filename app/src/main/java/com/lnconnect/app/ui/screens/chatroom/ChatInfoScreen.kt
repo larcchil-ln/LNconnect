@@ -117,7 +117,14 @@ fun ChatInfoScreen(
     val links = remember(visible) {
         visible.flatMap { msg -> LINK_REGEX.findAll(msg.body).map { msg to it.value }.toList() }
     }
-    val docs = remember(visible) { visible.filter { it.type == "file" } }
+    val music = remember(visible) {
+        visible.filter {
+            val meta = parseMeta(it.mediaMetaJson)
+            (it.type == "audio" && meta?.waveform.isNullOrEmpty()) ||
+                (it.type == "file" && isMusicFile(meta?.fileName.orEmpty()))
+        }
+    }
+    val docs = remember(visible) { visible.filter { it.type == "file" && it !in music } }
 
     BackHandler { if (showLibrary) showLibrary = false else onBack() }
 
@@ -144,7 +151,7 @@ fun ChatInfoScreen(
                 }
 
                 if (showLibrary) {
-                    MediaLibrary(media, links, docs, onOpenMedia, onOpenDocument, parseMeta)
+                    MediaLibrary(media, links, docs, music, onOpenMedia, onOpenDocument, parseMeta)
                 } else {
                     Column(
                         modifier = Modifier
@@ -185,7 +192,7 @@ fun ChatInfoScreen(
                             InfoRow(
                                 icon = Icons.Rounded.PhotoLibrary,
                                 title = "Media, tautan & dok",
-                                value = (media.size + links.size + docs.size).toString(),
+                                value = (media.size + links.size + docs.size + music.size).toString(),
                                 onClick = { showLibrary = true }
                             )
                             if (media.isNotEmpty()) {
@@ -254,6 +261,7 @@ private fun MediaLibrary(
     media: List<MessageEntity>,
     links: List<Pair<MessageEntity, String>>,
     docs: List<MessageEntity>,
+    music: List<MessageEntity>,
     onOpenMedia: (MessageEntity) -> Unit,
     onOpenDocument: (MessageEntity) -> Unit,
     parseMeta: (String?) -> MediaMeta?
@@ -263,21 +271,23 @@ private fun MediaLibrary(
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     TabRow(selectedTabIndex = tab, containerColor = colors.background) {
-        listOf("Media", "Tautan", "Dok").forEachIndexed { index, label ->
+        listOf("Media", "Tautan", "Dok", "Musik").forEachIndexed { index, label ->
             Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
         }
     }
     val isEmpty = when (tab) {
         0 -> media.isEmpty()
         1 -> links.isEmpty()
-        else -> docs.isEmpty()
+        2 -> docs.isEmpty()
+        else -> music.isEmpty()
     }
     if (isEmpty) {
         Text(
             text = when (tab) {
                 0 -> "Belum ada foto atau video."
                 1 -> "Belum ada tautan."
-                else -> "Belum ada dokumen."
+                2 -> "Belum ada dokumen."
+                else -> "Belum ada musik."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
@@ -306,7 +316,7 @@ private fun MediaLibrary(
             }
         }
         else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(docs, key = { it.id }) { message ->
+            items(if (tab == 2) docs else music, key = { it.id }) { message ->
                 InfoRow(
                     Icons.Rounded.Description,
                     parseMeta(message.mediaMetaJson)?.fileName?.takeIf { it.isNotBlank() } ?: "Berkas",

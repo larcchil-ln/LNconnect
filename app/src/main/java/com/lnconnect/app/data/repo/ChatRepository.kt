@@ -161,6 +161,7 @@ class ChatRepository @Inject constructor(
                     is WsEvent.MessageDeleted -> {
                         evictMedia(event.messageId)
                         chatDao.markMessageDeleted(event.messageId, event.deletedAt)
+                        chatDao.clearPinnedBanner(event.messageId)
                         refreshChats()
                     }
                     is WsEvent.MessageReaction -> {
@@ -292,6 +293,7 @@ class ChatRepository @Inject constructor(
             val body = resp.body()
             if (resp.isSuccessful && body != null) {
                 val entities = body.messages.map { it.toEntity() }
+                entities.filter { it.deletedAt != null }.forEach { chatDao.clearPinnedBanner(it.id) }
                 val enriched = entities.map { msg ->
                     if (msg.replyToId != null) {
                         val ref = entities.firstOrNull { it.id == msg.replyToId }
@@ -460,6 +462,7 @@ class ChatRepository @Inject constructor(
                 if (forEveryone) {
                     evictMedia(messageId)
                     chatDao.markMessageDeleted(messageId, System.currentTimeMillis())
+                    chatDao.clearPinnedBanner(messageId)
                 } else {
                     hideLocally(messageId)
                 }
@@ -789,6 +792,7 @@ class ChatRepository @Inject constructor(
         evictMedia(messageId)
         hiddenPrefs.edit().putBoolean(messageId, true).apply()
         chatDao.deleteMessageLocal(messageId)
+        chatDao.clearPinnedBanner(messageId)
     }
 
     private suspend fun purgeHidden() {
@@ -938,7 +942,7 @@ class ChatRepository @Inject constructor(
             when (dto.type) {
                 "image" -> if (incomingMeta?.isSticker == true) "😊 Stiker" else "📷 Foto"
                 "video" -> if (incomingMeta?.isVideoNote == true) "🎬 Catatan video" else "🎥 Video"
-                "audio" -> "🎤 Pesan suara"
+                "audio" -> if (incomingMeta?.waveform.isNullOrEmpty()) "🎵 Audio" else "🎤 Pesan suara"
                 "file" -> "📎 ${incomingMeta?.fileName?.ifBlank { "Berkas" } ?: "Berkas"}"
                 else -> ""
             }
@@ -1027,8 +1031,8 @@ class ChatRepository @Inject constructor(
         disappearingSec = disappearingSec,
         memberCount = memberCount,
         myRole = myRole,
-        pinnedMessageId = pinnedMessageId,
-        pinnedMessageBody = pinnedMessageBody,
+        pinnedMessageId = pinnedMessageId?.takeUnless { hiddenPrefs.contains(it) },
+        pinnedMessageBody = pinnedMessageBody?.takeUnless { pinnedMessageId?.let(hiddenPrefs::contains) == true },
         peerOnline = peerOnline,
         peerLastSeen = peerLastSeen,
         lastMessageId = lastMessageId,

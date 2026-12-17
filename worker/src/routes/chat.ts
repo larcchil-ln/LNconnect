@@ -388,7 +388,7 @@ function formatMediaPreview(type: string, body: string, meta?: string | null): s
     case "video":
       return "🎥 Video";
     case "audio":
-      return "🎤 Pesan suara";
+      return /"waveform"\s*:\s*\[\s*\d/.test(meta ?? "") ? "🎤 Pesan suara" : "🎵 Audio";
     case "file":
       return "📎 Dokumen";
     default:
@@ -574,7 +574,7 @@ chatRoutes.get("/chats/:id/messages", async (c) => {
        FROM messages m
        JOIN users u ON u.id = m.sender_id
        WHERE m.chat_id = ? AND m.created_at > ? AND m.created_at < ?
-         AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)
+         AND (m.expires_at IS NULL OR m.expires_at > ?)
        ORDER BY m.created_at DESC
        LIMIT ?`
     : `SELECT m.id, m.chat_id, m.sender_id, u.display_name AS sender_name, m.type, m.body,
@@ -585,7 +585,7 @@ chatRoutes.get("/chats/:id/messages", async (c) => {
        FROM messages m
        JOIN users u ON u.id = m.sender_id
        WHERE m.chat_id = ? AND m.created_at > ?
-         AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?)
+         AND (m.expires_at IS NULL OR m.expires_at > ?)
        ORDER BY m.created_at DESC
        LIMIT ?`;
 

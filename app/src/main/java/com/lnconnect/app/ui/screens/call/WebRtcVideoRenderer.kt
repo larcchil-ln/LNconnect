@@ -1,7 +1,8 @@
 package com.lnconnect.app.ui.screens.call
 
-import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.view.TextureView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -11,72 +12,83 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import org.webrtc.EglBase
-import org.webrtc.RendererCommon
-import org.webrtc.SurfaceViewRenderer
+import org.webrtc.EglRenderer
+import org.webrtc.GlRectDrawer
 import org.webrtc.VideoTrack
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Berbasis TextureView (bukan SurfaceView) supaya video bisa dipotong membulat,
+ * ditumpuk, dan dianimasikan seperti tampilan biasa.
+ */
+private class TextureVideoView(context: Context, egl: EglBase.Context) :
+    TextureView(context), TextureView.SurfaceTextureListener {
+
+    val renderer = EglRenderer("LNVideo")
+
+    init {
+        renderer.init(egl, EglBase.CONFIG_PLAIN, GlRectDrawer())
+        surfaceTextureListener = this
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        // Isi penuh bingkai (crop), sama dengan perhitungan FaceFilterOverlay.
+        if (bottom > top) renderer.setLayoutAspectRatio((right - left).toFloat() / (bottom - top))
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        renderer.createEglSurface(surface)
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
+
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        val done = CountDownLatch(1)
+        renderer.releaseEglSurface { done.countDown() }
+        runCatching { done.await(500, TimeUnit.MILLISECONDS) }
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+}
 
 @Composable
 fun WebRtcVideoRenderer(
     videoTrack: VideoTrack?,
     eglBaseContext: EglBase.Context?,
     modifier: Modifier = Modifier,
-    mirror: Boolean = false,
-    isOverlay: Boolean = false
+    mirror: Boolean = false
 ) {
     if (eglBaseContext == null) return
 
-    var attachedTrack by remember { mutableStateOf<VideoTrack?>(null) }
-    var rendererRef by remember { mutableStateOf<SurfaceViewRenderer?>(null) }
+    var view by remember { mutableStateOf<TextureVideoView?>(null) }
 
-    DisposableEffect(rendererRef, videoTrack) {
-        val renderer = rendererRef
+    DisposableEffect(view, videoTrack) {
+        val renderer = view?.renderer
         if (renderer != null && videoTrack != null) {
-            runCatching {
-                videoTrack.addSink(renderer)
-                attachedTrack = videoTrack
-            }
+            runCatching { videoTrack.addSink(renderer) }
         }
         onDispose {
-            val r = rendererRef
-            val t = attachedTrack
-            if (r != null && t != null) {
-                runCatching { t.removeSink(r) }
+            if (renderer != null && videoTrack != null) {
+                runCatching { videoTrack.removeSink(renderer) }
             }
-            attachedTrack = null
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            rendererRef?.let { r ->
-                attachedTrack?.let { t -> runCatching { t.removeSink(r) } }
-                runCatching { r.release() }
-            }
-            rendererRef = null
-            attachedTrack = null
-        }
+        onDispose { view?.renderer?.release() }
     }
 
     AndroidView(
         factory = { context ->
-            SurfaceViewRenderer(context).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                init(eglBaseContext, null)
-                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-                setEnableHardwareScaler(true)
-                setMirror(mirror)
-                if (isOverlay) {
-                    setZOrderMediaOverlay(true)
-                }
-                rendererRef = this
+            TextureVideoView(context, eglBaseContext).also {
+                it.renderer.setMirror(mirror)
+                view = it
             }
         },
-        update = { view ->
-            view.setMirror(mirror)
-        },
+        update = { it.renderer.setMirror(mirror) },
         modifier = modifier
     )
 }

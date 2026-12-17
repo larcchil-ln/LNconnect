@@ -137,6 +137,7 @@ dependencies {
   implementation(libs.firebase.messaging)
   implementation(libs.stream.webrtc.android)
   implementation("com.google.mlkit:face-detection:16.1.7")
+  implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

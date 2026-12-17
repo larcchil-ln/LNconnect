@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -63,122 +64,6 @@ import com.lnconnect.app.ui.theme.LNTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AttachmentPickerSheet(
-    onDismiss: () -> Unit,
-    onPickGallery: () -> Unit,
-    onOpenCamera: () -> Unit,
-    onOpenVideoNote: () -> Unit,
-    onPickDocument: () -> Unit
-) {
-    val colors = LNTheme.colors
-    val spacing = LNTheme.spacing
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surface,
-        shape = LNTheme.shapes.sheet
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = spacing.xl, vertical = spacing.base),
-            verticalArrangement = Arrangement.spacedBy(spacing.base)
-        ) {
-            Text(
-                text = "Kirim Media & Lainnya",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.textPrimary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                AttachOptionTile(
-                    icon = Icons.Rounded.PhotoLibrary,
-                    label = "Galeri",
-                    tint = colors.iconPrimary,
-                    tag = "attach_gallery",
-                    onClick = {
-                        onDismiss()
-                        onPickGallery()
-                    }
-                )
-                AttachOptionTile(
-                    icon = Icons.Rounded.CameraAlt,
-                    label = "Kamera",
-                    tint = colors.accent,
-                    tag = "attach_camera",
-                    onClick = {
-                        onDismiss()
-                        onOpenCamera()
-                    }
-                )
-                AttachOptionTile(
-                    icon = Icons.Rounded.RadioButtonChecked,
-                    label = "Catatan Video",
-                    tint = colors.primaryEnd,
-                    tag = "attach_video_note",
-                    onClick = {
-                        onDismiss()
-                        onOpenVideoNote()
-                    }
-                )
-                AttachOptionTile(
-                    icon = Icons.Rounded.Description,
-                    label = "Berkas",
-                    tint = colors.iconSecondary,
-                    tag = "attach_document",
-                    onClick = {
-                        onDismiss()
-                        onPickDocument()
-                    }
-                )
-            }
-            Spacer(Modifier.height(spacing.sm))
-        }
-    }
-}
-
-@Composable
-private fun AttachOptionTile(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    tag: String,
-    onClick: () -> Unit
-) {
-    val colors = LNTheme.colors
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(LNTheme.shapes.medium)
-            .clickable { onClick() }
-            .padding(8.dp)
-            .testTag(tag)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(tint.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(26.dp))
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textPrimary
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 fun PendingAttachmentSheet(
     draft: PendingMediaDraft,
     onCaptionChange: (String) -> Unit,
@@ -213,6 +98,7 @@ fun PendingAttachmentSheet(
                     text = when (draft.type) {
                         "image" -> "Pratinjau Foto"
                         "video" -> if (draft.prepared.meta.isVideoNote) "Pratinjau Catatan Video" else "Pratinjau Video"
+                        "audio" -> "Pratinjau Audio"
                         else -> "Pratinjau Berkas"
                     },
                     style = MaterialTheme.typography.titleLarge,
@@ -293,7 +179,10 @@ fun PendingAttachmentSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(32.dp))
+                            Icon(
+                                if (draft.type == "audio") Icons.Rounded.Headphones else Icons.Rounded.Description,
+                                contentDescription = null, tint = colors.iconPrimary, modifier = Modifier.size(32.dp)
+                            )
                             Column {
                                 Text(
                                     text = draft.prepared.meta.fileName,

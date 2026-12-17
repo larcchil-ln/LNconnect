@@ -1,5 +1,7 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -732,6 +734,38 @@ class ChatRoomViewModel @Inject constructor(
                         isPreparingMedia = false,
                         snackbarMessage = err.message ?: "Gagal menyiapkan dokumen."
                     )
+                }
+            }
+        }
+    }
+
+    /** Dikirim sebagai audio supaya bisa langsung diputar di chat. */
+    fun onAudioPicked(uri: Uri) {
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(isPreparingMedia = true) }
+            runCatching {
+                val prepared = mediaHelper.prepareDocument(uri)
+                val durationMs = withContext(Dispatchers.IO) {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(prepared.file.absolutePath)
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    } catch (_: Exception) {
+                        0L
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                }
+                PendingMediaDraft(
+                    type = "audio",
+                    prepared = prepared.copy(meta = prepared.meta.copy(durationMs = durationMs))
+                )
+            }.onSuccess { draft ->
+                pendingAttachmentFlow.value = draft
+                localFlagsFlow.update { it.copy(isPreparingMedia = false) }
+            }.onFailure { err ->
+                localFlagsFlow.update {
+                    it.copy(isPreparingMedia = false, snackbarMessage = err.message ?: "Gagal menyiapkan audio.")
                 }
             }
         }

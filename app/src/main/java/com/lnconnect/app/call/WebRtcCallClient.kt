@@ -59,6 +59,14 @@ class WebRtcCallClient @Inject constructor(
     private var videoSource: VideoSource? = null
     private var localVideoTrackInternal: VideoTrack? = null
 
+    private var effectsProcessor: VideoEffectsProcessor? = null
+    private var videoEffects = VideoEffects()
+
+    fun setVideoEffects(effects: VideoEffects) {
+        videoEffects = effects
+        effectsProcessor?.effects = effects
+    }
+
     private var videoSender: RtpSender? = null
     private var fxChannel: DataChannel? = null
 
@@ -255,6 +263,9 @@ class WebRtcCallClient @Inject constructor(
 
         val vSource = pcFactory.createVideoSource(capturer.isScreencast)
         videoSource = vSource
+        val processor = VideoEffectsProcessor(sth.handler).also { it.effects = videoEffects }
+        effectsProcessor = processor
+        vSource.setVideoProcessor(processor)
         capturer.initialize(sth, context, vSource.capturerObserver)
         runCatching { capturer.startCapture(CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_FPS) }
 
@@ -451,6 +462,13 @@ class WebRtcCallClient @Inject constructor(
         runCatching { videoCapturer?.stopCapture() }
         runCatching { videoCapturer?.dispose() }
         videoCapturer = null
+
+        // Sumber daya GL harus dilepas di thread kamera, sebelum thread itu ditutup.
+        effectsProcessor?.let { processor ->
+            surfaceTextureHelper?.handler?.post { runCatching { processor.release() } }
+        }
+        effectsProcessor = null
+        videoEffects = VideoEffects()
 
         runCatching { localVideoTrackInternal?.dispose() }
         localVideoTrackInternal = null

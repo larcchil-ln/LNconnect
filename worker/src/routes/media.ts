@@ -38,7 +38,7 @@ const MAX_SIZES: Record<string, number> = {
   wallpaper: 8 * 1024 * 1024,
   status: 25 * 1024 * 1024,
   image: 15 * 1024 * 1024,
-  audio: 15 * 1024 * 1024,
+  audio: 45 * 1024 * 1024,
   video: 45 * 1024 * 1024,
   file: 45 * 1024 * 1024
 };

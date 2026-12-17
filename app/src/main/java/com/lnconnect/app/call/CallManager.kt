@@ -71,7 +71,8 @@ data class ActiveCallState(
     val isMinimizedInApp: Boolean = false,
     val endMessage: String? = null,
     val localFilter: String = "",
-    val remoteFilter: String = ""
+    val remoteFilter: String = "",
+    val effects: VideoEffects = VideoEffects()
 )
 
 @Singleton
@@ -131,6 +132,12 @@ class CallManager @Inject constructor(
         if (_activeCall.value?.phase != CallPhase.CONNECTED) return
         webRtcClient.sendFx("r:$key")
         _reactions.tryEmit(CallReactionEvent(++reactionSeq, key, false))
+    }
+
+    fun setVideoEffects(effects: VideoEffects) {
+        if (_activeCall.value == null) return
+        _activeCall.update { it?.copy(effects = effects) }
+        webRtcClient.setVideoEffects(effects)
     }
 
     fun setFaceFilter(key: String) {

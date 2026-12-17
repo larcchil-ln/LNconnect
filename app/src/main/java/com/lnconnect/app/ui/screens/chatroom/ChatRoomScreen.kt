@@ -239,7 +239,19 @@ fun ChatRoomScreen(
     val docLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) viewModel.onDocumentPicked(uri)
+        if (uri != null) {
+            RecentFiles.remember(context, uri)
+            viewModel.onDocumentPicked(uri)
+        }
+    }
+
+    val audioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            RecentFiles.remember(context, uri)
+            viewModel.onAudioPicked(uri)
+        }
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -811,6 +823,13 @@ fun ChatRoomScreen(
                                             }
                                         }
 
+                                        if (msg.deletedAt != null) {
+                                            RevokedMessageBubble(
+                                                text = if (isOutgoing) "Pesan telah ditarik" else "${msg.senderName} menarik pesan",
+                                                isOutgoing = isOutgoing,
+                                                onDeleteForMe = { viewModel.deleteMessage(msg, forEveryone = false) }
+                                            )
+                                        } else {
                                         val replyTarget = msg.replyToId?.let { messagesById[it] }
 
                                         if (selected.size == 1 && msg.id in selected && msg.deletedAt == null) {
@@ -899,6 +918,7 @@ fun ChatRoomScreen(
                                                     .background(if (msg.id in selected) colors.primaryEnd.copy(alpha = 0.18f) else Color.Transparent)
                                                     .combinedClickable(onClick = toggle, onLongClick = toggle)
                                             )
+                                        }
                                         }
                                         }
                                     }
@@ -1213,7 +1233,11 @@ fun ChatRoomScreen(
             },
             onOpenCamera = { onOpenCamera(false) },
             onOpenVideoNote = { onOpenCamera(true) },
-            onPickDocument = { docLauncher.launch(arrayOf("*/*")) }
+            onPickDocument = { docLauncher.launch(arrayOf("*/*")) },
+            onPickAudio = { audioLauncher.launch(arrayOf("audio/*", "application/ogg", "application/x-flac")) },
+            onPickRecent = { recent ->
+                if (recent.isAudio) viewModel.onAudioPicked(recent.uri) else viewModel.onDocumentPicked(recent.uri)
+            }
         )
     }
 

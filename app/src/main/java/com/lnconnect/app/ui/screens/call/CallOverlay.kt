@@ -245,6 +245,7 @@ fun CallOverlay(
                     callManager.sendReaction(key)
                 },
                 onSelectFilter = callManager::setFaceFilter,
+                onSelectEffects = callManager::setVideoEffects,
                 localVideoTrack = localVideoTrack,
                 remoteVideoTrack = remoteVideoTrack,
                 eglContext = eglContext,
@@ -603,6 +604,7 @@ private fun ActiveCallScreen(
     reactions: Flow<CallReactionEvent>,
     onSendReaction: (String) -> Unit,
     onSelectFilter: (String) -> Unit,
+    onSelectEffects: (com.lnconnect.app.call.VideoEffects) -> Unit,
     localVideoTrack: org.webrtc.VideoTrack?,
     remoteVideoTrack: org.webrtc.VideoTrack?,
     eglContext: org.webrtc.EglBase.Context?,
@@ -622,18 +624,14 @@ private fun ActiveCallScreen(
 
     var swapped by remember(call.callId) { mutableStateOf(false) }
     var panel by remember(call.callId) { mutableStateOf(CallPanel.NONE) }
-    var pipOffsetX by remember { mutableFloatStateOf(0f) }
-    var pipOffsetY by remember { mutableFloatStateOf(0f) }
 
     // Sebelum tersambung layar utama = kita; setelah tersambung = dia. Ketuk kotak kecil untuk menukar.
-    val mainIsLocal = hasLocal && (!hasRemote || swapped)
+    val mainIsLocal = hasLocal && (!hasRemote || swapped || panel == CallPanel.FILTER)
     val mainTrack = when {
         mainIsLocal -> localVideoTrack
         hasRemote -> remoteVideoTrack
         else -> null
     }
-    val showPip = hasLocal && hasRemote
-    val pipTrack = if (mainIsLocal) remoteVideoTrack else localVideoTrack
     val localMirror = call.isFrontCamera
 
     val statusLabel = when (call.phase) {
@@ -649,34 +647,7 @@ private fun ActiveCallScreen(
             .fillMaxSize()
             .background(colors.background)
     ) {
-        if (mainTrack != null) {
-            WebRtcVideoRenderer(
-                videoTrack = mainTrack,
-                eglBaseContext = eglContext,
-                mirror = mainIsLocal && localMirror,
-                modifier = Modifier.fillMaxSize()
-            )
-            FaceFilterOverlay(
-                track = mainTrack,
-                filter = if (mainIsLocal) call.localFilter else call.remoteFilter,
-                mirror = mainIsLocal && localMirror,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.55f),
-                                Color.Transparent,
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.65f)
-                            )
-                        )
-                    )
-            )
-        } else {
+        if (mainTrack == null) {
             AuroraBackground {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
@@ -710,41 +681,33 @@ private fun ActiveCallScreen(
                     }
                 }
             }
-        }
-
-        if (showPip) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 74.dp, end = 16.dp)
-                    .offset { IntOffset(pipOffsetX.roundToInt(), pipOffsetY.roundToInt()) }
-                    .size(width = 112.dp, height = 162.dp)
-                    .border(1.5.dp, Color.White.copy(alpha = 0.45f))
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            pipOffsetX += dragAmount.x
-                            pipOffsetY += dragAmount.y
-                        }
+        } else {
+            val canEdit = mainIsLocal && isVideoCall && connected
+            CallVideoStage(
+                local = if (hasLocal) StageVideo(localVideoTrack, call.localFilter, localMirror) else null,
+                remote = if (hasRemote) StageVideo(remoteVideoTrack, call.remoteFilter, false) else null,
+                localIsMain = mainIsLocal,
+                eglContext = eglContext,
+                onMainTap = if (canEdit) {
+                    {
+                    if (panel == CallPanel.FILTER) {
+                        panel = CallPanel.NONE
+                    } else {
+                        swapped = true
+                        panel = CallPanel.FILTER
                     }
-                    .clickable(onClickLabel = "Tukar tampilan") { swapped = !swapped }
-                    .testTag("call_video_pip")
-            ) {
-                WebRtcVideoRenderer(
-                    videoTrack = pipTrack,
-                    eglBaseContext = eglContext,
-                    mirror = !mainIsLocal && localMirror,
-                    isOverlay = true,
-                    modifier = Modifier.fillMaxSize()
-                )
-                FaceFilterOverlay(
-                    track = pipTrack,
-                    filter = if (mainIsLocal) call.remoteFilter else call.localFilter,
-                    mirror = !mainIsLocal && localMirror,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+                    }
+                } else null,
+                onPipTap = {
+                    if (panel == CallPanel.FILTER) {
+                        panel = CallPanel.NONE
+                        swapped = !mainIsLocal
+                    } else {
+                        swapped = !swapped
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         FloatingReactions(events = reactions, modifier = Modifier.fillMaxSize())
@@ -832,25 +795,13 @@ private fun ActiveCallScreen(
                             )
                         }
                     }
-                    CallPanel.FILTER -> Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FaceFilterOptions.forEach { (key, label) ->
-                            val selected = call.localFilter == key
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) Color.White else colors.textPrimary,
-                                modifier = Modifier
-                                    .clip(LNTheme.shapes.pill)
-                                    .background(if (selected) colors.primaryStart else colors.elevated)
-                                    .clickable { onSelectFilter(key) }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                            )
-                        }
+                    CallPanel.FILTER -> if (hasLocal) {
+                        EffectsPanel(
+                            effects = call.effects,
+                            sticker = call.localFilter,
+                            onEffects = onSelectEffects,
+                            onSticker = onSelectFilter
+                        )
                     }
                     CallPanel.NONE -> Unit
                 }
@@ -859,7 +810,7 @@ private fun ActiveCallScreen(
                         panel = if (panel == CallPanel.EMOTE) CallPanel.NONE else CallPanel.EMOTE
                     }
                     if (hasLocal) {
-                        RoundIconButton(LnIcons.Filter, "Filter wajah", panel == CallPanel.FILTER) {
+                        RoundIconButton(LnIcons.Filter, "Efek dan filter", panel == CallPanel.FILTER) {
                             panel = if (panel == CallPanel.FILTER) CallPanel.NONE else CallPanel.FILTER
                         }
                     }

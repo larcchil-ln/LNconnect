@@ -87,13 +87,16 @@ interface ChatDao {
     @Query("UPDATE chats SET pinnedMessageId = :messageId, pinnedMessageBody = :body WHERE id = :chatId")
     suspend fun updatePinnedBanner(chatId: String, messageId: String?, body: String?)
 
+    @Query("UPDATE chats SET pinnedMessageId = NULL, pinnedMessageBody = NULL WHERE pinnedMessageId = :messageId")
+    suspend fun clearPinnedBanner(messageId: String)
+
     @Query("DELETE FROM chats WHERE id = :chatId")
     suspend fun deleteChat(chatId: String)
 
     @Query(
         """
         SELECT * FROM messages
-        WHERE chatId = :chatId AND deletedAt IS NULL
+        WHERE chatId = :chatId
         ORDER BY createdAt DESC
         """
     )
@@ -126,7 +129,7 @@ interface ChatDao {
     @Query("UPDATE messages SET body = :body, editedAt = :editedAt WHERE id = :messageId")
     suspend fun markMessageEdited(messageId: String, body: String, editedAt: Long)
 
-    @Query("UPDATE messages SET deletedAt = :deletedAt, body = '', mediaKey = NULL, localMediaPath = NULL WHERE id = :messageId")
+    @Query("UPDATE messages SET deletedAt = :deletedAt, body = '', mediaKey = NULL, localMediaPath = NULL, reactionsJson = NULL, isPinned = 0 WHERE id = :messageId")
     suspend fun markMessageDeleted(messageId: String, deletedAt: Long)
 
     @Query("DELETE FROM messages WHERE id = :messageId")
@@ -191,7 +194,7 @@ interface ChatDao {
             when (message.type) {
                 "image" -> if (message.mediaMetaJson?.contains(Regex("\"is_?sticker\"\\s*:\\s*true", RegexOption.IGNORE_CASE)) == true) "😊 Stiker" else "📷 Foto"
                 "video" -> "🎥 Video"
-                "audio" -> "🎤 Pesan suara"
+                "audio" -> if (message.mediaMetaJson?.contains("\"waveform\":[") == true) "🎤 Pesan suara" else "🎵 Audio"
                 "file" -> "📎 Dokumen"
                 else -> ""
             }
