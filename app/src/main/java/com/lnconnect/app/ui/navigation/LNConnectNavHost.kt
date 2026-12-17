@@ -22,13 +22,13 @@ import com.lnconnect.app.ui.screens.chatroom.ChatRoomScreen
 import com.lnconnect.app.ui.screens.home.HomeScreen
 import com.lnconnect.app.ui.screens.media.CameraCaptureScreen
 import com.lnconnect.app.ui.screens.media.MediaViewerScreen
-import com.lnconnect.app.ui.screens.onboarding.OnboardingScreen
 import com.lnconnect.app.ui.screens.settings.ActiveSessionsScreen
 import com.lnconnect.app.ui.screens.settings.BlockedUsersScreen
 import com.lnconnect.app.ui.screens.settings.PrivacySettingsScreen
 import com.lnconnect.app.ui.screens.splash.SplashDestination
 import com.lnconnect.app.ui.screens.splash.SplashScreen
 import com.lnconnect.app.ui.screens.status.StatusViewerScreen
+import com.lnconnect.app.ui.screens.welcome.WelcomeScreen
 import com.lnconnect.app.ui.theme.AppMotion
 import kotlinx.serialization.Serializable
 
@@ -37,10 +37,10 @@ sealed interface LNRoute {
     data object Splash : LNRoute
 
     @Serializable
-    data object Onboarding : LNRoute
+    data object Welcome : LNRoute
 
     @Serializable
-    data object Auth : LNRoute
+    data class Auth(val startRegister: Boolean = false) : LNRoute
 
     @Serializable
     data object Home : LNRoute
@@ -137,9 +137,8 @@ fun LNConnectNavHost(
                     onNavigate = { dest ->
                         val target = when (dest) {
                             SplashDestination.Home -> LNRoute.Home
-                            SplashDestination.Onboarding -> LNRoute.Onboarding
                             SplashDestination.Auth,
-                            SplashDestination.Loading -> LNRoute.Auth
+                            SplashDestination.Loading -> LNRoute.Welcome
                         }
                         navController.navigate(target) {
                             popUpTo(LNRoute.Splash) { inclusive = true }
@@ -149,22 +148,28 @@ fun LNConnectNavHost(
                 )
             }
 
-            composable<LNRoute.Onboarding> {
-                OnboardingScreen(
-                    onFinished = {
-                        navController.navigate(LNRoute.Auth) {
-                            popUpTo(LNRoute.Onboarding) { inclusive = true }
+            composable<LNRoute.Welcome> {
+                WelcomeScreen(
+                    onLogin = {
+                        navController.navigate(LNRoute.Auth(startRegister = false)) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onRegister = {
+                        navController.navigate(LNRoute.Auth(startRegister = true)) {
                             launchSingleTop = true
                         }
                     }
                 )
             }
 
-            composable<LNRoute.Auth> {
+            composable<LNRoute.Auth> { backStackEntry ->
+                val authArgs = backStackEntry.toRoute<LNRoute.Auth>()
                 AuthScreen(
+                    startInRegisterMode = authArgs.startRegister,
                     onAuthenticated = {
                         navController.navigate(LNRoute.Home) {
-                            popUpTo(LNRoute.Auth) { inclusive = true }
+                            popUpTo(LNRoute.Welcome) { inclusive = true }
                             launchSingleTop = true
                         }
                     }
@@ -216,7 +221,7 @@ fun LNConnectNavHost(
                         }
                     },
                     onLoggedOut = {
-                        navController.navigate(LNRoute.Auth) {
+                        navController.navigate(LNRoute.Welcome) {
                             popUpTo(0) { inclusive = true }
                             launchSingleTop = true
                         }
@@ -353,7 +358,7 @@ fun LNConnectNavHost(
                 PrivacySettingsScreen(
                     onBack = safePopBack,
                     onAccountDeleted = {
-                        navController.navigate(LNRoute.Auth) {
+                        navController.navigate(LNRoute.Welcome) {
                             popUpTo(0) { inclusive = true }
                             launchSingleTop = true
                         }
@@ -371,7 +376,7 @@ fun LNConnectNavHost(
                 ActiveSessionsScreen(
                     onBack = safePopBack,
                     onCurrentSessionRevoked = {
-                        navController.navigate(LNRoute.Auth) {
+                        navController.navigate(LNRoute.Welcome) {
                             popUpTo(0) { inclusive = true }
                             launchSingleTop = true
                         }

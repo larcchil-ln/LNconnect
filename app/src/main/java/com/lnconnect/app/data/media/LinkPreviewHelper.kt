@@ -240,6 +240,14 @@ class LinkPreviewHelper @Inject constructor(
             return regex.find(url)?.groupValues?.getOrNull(1)
         }
 
+        /** Ubah tautan reel/post Instagram menjadi URL embed agar bisa diputar di WebView. */
+        fun instagramEmbedUrl(url: String): String {
+            val m = Regex("""instagram\.com/(reel|reels|p|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE).find(url)
+                ?: return url
+            val kind = if (m.groupValues[1].equals("reels", true)) "reel" else m.groupValues[1].lowercase()
+            return "https://www.instagram.com/$kind/${m.groupValues[2]}/embed"
+        }
+
         fun extractVimeoId(url: String): String? {
             val regex = Regex("""vimeo\.com/(?:video/)?(\d+)""", RegexOption.IGNORE_CASE)
             return regex.find(url)?.groupValues?.getOrNull(1)
@@ -297,7 +305,7 @@ class LinkPreviewHelper @Inject constructor(
                     description = "Ketuk untuk memutar video",
                     siteName = "Instagram",
                     videoPlatform = LinkVideoPlatform.INSTAGRAM,
-                    playableUrl = url
+                    playableUrl = instagramEmbedUrl(url)
                 )
                 isDirectVideoUrl(url) -> LinkPreviewData(
                     url = url,

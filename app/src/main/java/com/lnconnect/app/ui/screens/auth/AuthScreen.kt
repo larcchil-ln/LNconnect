@@ -117,6 +117,7 @@ import kotlin.math.sin
 @Composable
 fun AuthScreen(
     onAuthenticated: () -> Unit,
+    startInRegisterMode: Boolean = false,
     viewModel: AuthViewModel = hiltViewModel()
 ) {
     val colors = LNTheme.colors
@@ -131,6 +132,14 @@ fun AuthScreen(
     val reducedMotion = rememberReducedMotion()
 
     var focusedField by remember { mutableStateOf("") }
+
+    var initialModeApplied by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!initialModeApplied) {
+            initialModeApplied = true
+            if (startInRegisterMode) viewModel.switchMode(true)
+        }
+    }
 
     LaunchedEffect(Unit) {
         focusManager.clearFocus(force = true)

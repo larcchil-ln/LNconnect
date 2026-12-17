@@ -108,6 +108,7 @@ fun ProfileSettingsPane(
     val user = uiState.user
 
     var showEditProfileDialog by remember { mutableStateOf(false) }
+    var showProfileDetail by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
     var hasNotifPermission by remember {
@@ -144,13 +145,18 @@ fun ProfileSettingsPane(
             .widthIn(max = 560.dp),
         verticalArrangement = Arrangement.spacedBy(spacing.base)
     ) {
-        // Profile header card
-        GlassCard(modifier = Modifier.fillMaxWidth()) {
+        // Profile header card (ketuk untuk membuka halaman Profil lengkap)
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(LNTheme.shapes.card)
+                .clickable { showProfileDetail = true }
+                .testTag("profile_header_card")
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(68.dp)
-                        .clickable(enabled = !uiState.isUploadingAvatar) { onChangeAvatar() }
                         .testTag("profile_avatar_button"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -612,6 +618,16 @@ fun ProfileSettingsPane(
                 color = colors.danger
             )
         }
+    }
+
+    if (showProfileDetail) {
+        ProfileDetailScreen(
+            uiState = uiState,
+            onBack = { showProfileDetail = false },
+            onChangeAvatar = onChangeAvatar,
+            onShowSnackbar = onShowSnackbar,
+            settingsViewModel = settingsViewModel
+        )
     }
 
     if (showEditProfileDialog) {

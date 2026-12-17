@@ -49,6 +49,12 @@ android {
     release {
       isCrunchPngs = false
       isMinifyEnabled = true
+      // Buang resource yang tidak terpakai (aman karena minify aktif).
+      isShrinkResources = true
+      // Tanpa filter ini APK memuat library native untuk 4 arsitektur (WebRTC + ML Kit),
+      // itulah penyebab utama ukuran 150MB+. Hanya berlaku untuk release, jadi debug/emulator x86 tetap jalan.
+      // Mau paling kecil? Hapus "armeabi-v7a" (HP lama 32-bit tidak akan bisa install).
+      ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

@@ -75,6 +75,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
@@ -145,6 +146,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnconnect.app.R
 import com.lnconnect.app.data.media.LinkPreviewData
+import com.lnconnect.app.data.media.LinkPreviewHelper
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.VoiceRecordState
 import com.lnconnect.app.data.ws.SocketState
@@ -1045,6 +1047,27 @@ fun ChatRoomScreen(
                         }
                     }
 
+                    val draftUrl = remember(uiState.inputText) {
+                        LinkPreviewHelper.extractFirstUrl(uiState.inputText)
+                            ?.takeIf { it.substringAfter("://").substringBefore('/').contains('.') }
+                    }
+                    var dismissedDraftUrl by remember { mutableStateOf<String?>(null) }
+                    LaunchedEffect(uiState.inputText.isBlank()) {
+                        if (uiState.inputText.isBlank()) dismissedDraftUrl = null
+                    }
+                    AnimatedVisibility(
+                        visible = draftUrl != null && draftUrl != dismissedDraftUrl &&
+                            !uiState.voiceRecordState.isRecording
+                    ) {
+                        draftUrl?.let { link ->
+                            ComposerLinkPreview(
+                                url = link,
+                                onDismiss = { dismissedDraftUrl = link },
+                                onPlay = { activeVideoLinkPreview = it }
+                            )
+                        }
+                    }
+
                     if (uiState.voiceRecordState.isRecording) {
                         VoiceRecordingBar(
                             state = uiState.voiceRecordState,
@@ -1079,15 +1102,27 @@ fun ChatRoomScreen(
                                     }
                                 },
                                 trailingIcon = {
-                                    IconButton(
-                                        onClick = { showAttachSheet = true },
-                                        modifier = Modifier.testTag("chatroom_attach_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AttachFile,
-                                            contentDescription = "Lampirkan media",
-                                            tint = colors.iconSecondary
-                                        )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { onOpenCamera(false) },
+                                            modifier = Modifier.testTag("chatroom_camera_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PhotoCamera,
+                                                contentDescription = "Buka kamera (foto, video, catatan video)",
+                                                tint = colors.iconSecondary
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { showAttachSheet = true },
+                                            modifier = Modifier.testTag("chatroom_attach_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AttachFile,
+                                                contentDescription = "Lampirkan media",
+                                                tint = colors.iconSecondary
+                                            )
+                                        }
                                     }
                                 },
                                 singleLine = false,
