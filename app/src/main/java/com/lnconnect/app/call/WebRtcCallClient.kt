@@ -1,6 +1,11 @@
 package com.lnconnect.app.call
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.lnconnect.app.data.api.IceServerDto
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,6 +38,7 @@ import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+import java.lang.reflect.Modifier
 import java.nio.ByteBuffer
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,11 +51,30 @@ private const val CAPTURE_FPS = 30
 @Singleton
 class WebRtcCallClient @Inject constructor(
     @ApplicationContext private val context: Context
-) {
+) : CallAudioSink {
     private var initialized = false
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
+    @Volatile
     private var audioDeviceModule: JavaAudioDeviceModule? = null
+
+    // Konfigurasi audio dipilih saat factory dibangun: ada speaker Bluetooth (A2DP) -> suara lawan
+    // bicara memakai USAGE_MEDIA + peredam gema software, supaya bisa keluar di speaker Bluetooth
+    // sementara mikrofon tetap mikrofon HP.
+    @Volatile
+    var btSpeakerProvider: () -> Boolean = { false }
+
+    /** Dipanggil (di thread utama) setiap AudioTrack WebRTC mulai memutar. */
+    @Volatile
+    var onAudioStarted: (() -> Unit)? = null
+
+    @Volatile
+    private var admBtMode = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var cachedTrack: android.media.AudioTrack? = null
+    private var cachedFor: JavaAudioDeviceModule? = null
+
+    override val playoutIsMedia: Boolean get() = admBtMode
 
     private var peerConnection: PeerConnection? = null
     private var audioSource: AudioSource? = null
@@ -106,11 +131,37 @@ class WebRtcCallClient @Inject constructor(
                 .createInitializationOptions()
         )
 
-        val adm = JavaAudioDeviceModule.builder(context)
-            .setUseHardwareAcousticEchoCanceler(true)
+        buildFactory(egl, btSpeakerProvider())
+
+        initialized = true
+    }
+
+    private fun buildFactory(egl: EglBase, btMode: Boolean) {
+        val admBuilder = JavaAudioDeviceModule.builder(context)
+            // Peredam gema hardware tidak melihat suara yang keluar lewat Bluetooth -> pakai software.
+            .setUseHardwareAcousticEchoCanceler(!btMode)
             .setUseHardwareNoiseSuppressor(true)
-            .createAudioDeviceModule()
+            .setAudioTrackStateCallback(object : JavaAudioDeviceModule.AudioTrackStateCallback {
+                override fun onWebRtcAudioTrackStart() {
+                    mainHandler.post { onAudioStarted?.invoke() }
+                }
+
+                override fun onWebRtcAudioTrackStop() = Unit
+            })
+        if (btMode) {
+            // USAGE_VOICE_COMMUNICATION tidak dikirim Android ke A2DP; USAGE_MEDIA bisa.
+            admBuilder.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+        }
+        val adm = admBuilder.createAudioDeviceModule()
         audioDeviceModule = adm
+        admBtMode = btMode
+        cachedTrack = null
+        cachedFor = null
 
         val encoderFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
         val decoderFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
@@ -120,8 +171,74 @@ class WebRtcCallClient @Inject constructor(
             .setVideoEncoderFactory(encoderFactory)
             .setVideoDecoderFactory(decoderFactory)
             .createPeerConnectionFactory()
+    }
 
-        initialized = true
+    /**
+     * Dipanggil di awal panggilan baru (belum ada PeerConnection). Kalau status speaker Bluetooth
+     * berbeda dari saat factory dibangun, bangun ulang ADM + factory dengan konfigurasi yang cocok.
+     */
+    @Synchronized
+    private fun rebuildFactoryIfAudioModeChanged() {
+        val want = btSpeakerProvider()
+        if (factory == null || want == admBtMode) return
+        val egl = eglBase ?: return
+        runCatching { factory?.dispose() }
+        runCatching { audioDeviceModule?.release() }
+        factory = null
+        audioDeviceModule = null
+        buildFactory(egl, want)
+    }
+
+    override fun setPlayoutDevice(device: AudioDeviceInfo?) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val track = findPlayoutTrack() ?: return
+        runCatching {
+            val cur = track.preferredDevice
+            val same = if (device == null) cur == null else (cur != null && cur.id == device.id)
+            if (!same) track.setPreferredDevice(device)
+        }
+    }
+
+    override fun setRecordDevice(device: AudioDeviceInfo?) {
+        val adm = audioDeviceModule ?: return
+        // Lewat refleksi supaya tetap bisa dikompilasi walau versi library belum punya method ini.
+        runCatching {
+            adm.javaClass.getMethod("setPreferredInputDevice", AudioDeviceInfo::class.java).invoke(adm, device)
+        }
+    }
+
+    /** AudioTrack milik WebRTC dicari lewat tipe field (tahan terhadap perbedaan versi). Null bila belum memutar. */
+    private fun findPlayoutTrack(): android.media.AudioTrack? {
+        val adm = audioDeviceModule
+        if (adm == null) {
+            cachedTrack = null
+            cachedFor = null
+            return null
+        }
+        val c = cachedTrack
+        if (cachedFor === adm && c != null && c.state == android.media.AudioTrack.STATE_INITIALIZED) return c
+        cachedFor = adm
+        cachedTrack = null
+        try {
+            for (f in adm.javaClass.declaredFields) {
+                if (f.type.isPrimitive || Modifier.isStatic(f.modifiers)) continue
+                f.isAccessible = true
+                val owner = f.get(adm) ?: continue
+                if (!owner.javaClass.name.startsWith("org.webrtc.")) continue
+                for (g in owner.javaClass.declaredFields) {
+                    if (g.type != android.media.AudioTrack::class.java) continue
+                    g.isAccessible = true
+                    val t = g.get(owner) as? android.media.AudioTrack
+                    if (t != null) {
+                        cachedTrack = t
+                        return t
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            // tidak ada AudioTrack yang bisa dibaca; dicoba lagi pada pemanggilan berikutnya
+        }
+        return null
     }
 
     fun startPeerSession(
@@ -135,6 +252,7 @@ class WebRtcCallClient @Inject constructor(
     ) {
         closePeerSession()
         ensureFactory()
+        rebuildFactoryIfAudioModeChanged()
         val pcFactory = factory ?: return
         val egl = eglBase ?: return
 

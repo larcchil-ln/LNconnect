@@ -67,6 +67,7 @@ data class ActiveCallState(
     val remoteVideoEnabled: Boolean = false,
     val audioRoute: CallAudioRoute = CallAudioRoute.EARPIECE,
     val hasBluetooth: Boolean = false,
+    val hasBtSpeaker: Boolean = false,
     val networkQuality: CallNetworkQuality = CallNetworkQuality.GOOD,
     val isMinimizedInApp: Boolean = false,
     val endMessage: String? = null,
@@ -105,6 +106,10 @@ class CallManager @Inject constructor(
     private var pendingIncomingOfferSdp: String? = null
 
     init {
+        // Rutingan audio: speaker Bluetooth (A2DP) untuk suara, mikrofon tetap HP.
+        audioController.sink = webRtcClient
+        webRtcClient.btSpeakerProvider = { audioController.isBtSpeakerAvailable() }
+        webRtcClient.onAudioStarted = { audioController.onPlayoutStarted() }
         observeRealtimeCallEvents()
         observeAudioState()
         observeFx()
@@ -160,6 +165,11 @@ class CallManager @Inject constructor(
         scope.launch {
             audioController.hasBluetooth.collect { bt ->
                 _activeCall.update { it?.copy(hasBluetooth = bt) }
+            }
+        }
+        scope.launch {
+            audioController.hasBtSpeaker.collect { sp ->
+                _activeCall.update { it?.copy(hasBtSpeaker = sp) }
             }
         }
         scope.launch {
@@ -582,6 +592,7 @@ class CallManager @Inject constructor(
         val options = buildList {
             add(CallAudioRoute.EARPIECE)
             add(CallAudioRoute.SPEAKER)
+            if (current.hasBtSpeaker) add(CallAudioRoute.BT_SPEAKER)
             if (current.hasBluetooth) add(CallAudioRoute.BLUETOOTH)
         }
         val idx = options.indexOf(current.audioRoute)
