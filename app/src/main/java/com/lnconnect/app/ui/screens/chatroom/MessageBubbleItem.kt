@@ -176,6 +176,36 @@ fun SwipeToReplyBubble(
                 ) {
                     CallLogContent(message, isOutgoing)
                 }
+            } else if (message.type == "text" && message.deletedAt == null && message.replyToId == null &&
+                !isFailed && message.body.trim().let { LinkPreviewHelper.extractFirstUrl(it) == it }
+            ) {
+                // Link saja: kartu tampil bersih tanpa bubble, seperti foto/video
+                Column(
+                    horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .width(260.dp)
+                        .testTag("message_bubble_${message.id}")
+                ) {
+                    if (isGroupChat && !isOutgoing && !isGroupedTop) {
+                        MediaInfoPill(text = message.senderName, bold = true)
+                    }
+                    if (message.forwarded) {
+                        MediaInfoPill(text = "Diteruskan", italic = true)
+                    }
+                    MessageLinkPreviewCard(
+                        url = message.body.trim(),
+                        isOutgoing = false,
+                        onOpenWebLink = onOpenWebLink,
+                        onPlayVideoLink = onPlayVideoLink
+                    )
+                    MediaTimePill(
+                        message = message,
+                        isOutgoing = isOutgoing,
+                        isFailed = false,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
             } else if (isSticker) {
                 // True borderless sticker rendering directly on wallpaper (no bubble container)
                 val stickerModel: Any? = when {
@@ -500,22 +530,19 @@ fun SwipeToReplyBubble(
                                 LinkPreviewHelper.extractFirstUrl(message.body)
                             } else null
                         }
-                        // Pesan yang isinya hanya tautan tampil sebagai kartu saja (tanpa teks URL), seperti WhatsApp.
-                        val bodyIsOnlyUrl = detectedUrl != null && message.body.trim() == detectedUrl
-
-                        if (message.body.isNotBlank() && !bodyIsOnlyUrl) {
-                            Text(
-                                text = message.body,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (isOutgoing) Color.White else colors.textPrimary
-                            )
-                        }
                         if (detectedUrl != null) {
                             MessageLinkPreviewCard(
                                 url = detectedUrl,
                                 isOutgoing = isOutgoing,
                                 onOpenWebLink = onOpenWebLink,
                                 onPlayVideoLink = onPlayVideoLink
+                            )
+                        }
+                        if (message.body.isNotBlank()) {
+                            Text(
+                                text = message.body,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (isOutgoing) Color.White else colors.textPrimary
                             )
                         }
 

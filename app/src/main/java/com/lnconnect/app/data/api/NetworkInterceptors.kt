@@ -22,6 +22,8 @@ class DynamicBaseUrlInterceptor @Inject constructor(
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
+        // Hanya alamat internal yang diarahkan ke server; situs luar (YouTube dll) dibiarkan
+        if (original.url.host != "placeholder.lnconnect.invalid") return chain.proceed(original)
         val configuredBase = preferencesStore.getServerBaseUrlFast()
         if (configuredBase.isBlank()) {
             throw ServerNotConfiguredException()
@@ -50,7 +52,8 @@ class DynamicBaseUrlInterceptor @Inject constructor(
 
 @Singleton
 class AuthHeaderInterceptor @Inject constructor(
-    private val tokenStore: CryptoTokenStore
+    private val tokenStore: CryptoTokenStore,
+    private val preferencesStore: PreferencesStore
 ) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
@@ -62,7 +65,9 @@ class AuthHeaderInterceptor @Inject constructor(
             path.endsWith("/api/auth/name-available") ||
             path.endsWith("/api/health")
 
-        if (skipAuth || original.header("Authorization") != null) {
+        // Token tidak boleh terkirim ke situs luar
+        val serverHost = preferencesStore.getServerBaseUrlFast().toHttpUrlOrNull()?.host
+        if (skipAuth || original.url.host != serverHost || original.header("Authorization") != null) {
             return chain.proceed(original)
         }
 
@@ -86,7 +91,8 @@ class AuthHeaderInterceptor @Inject constructor(
 @Singleton
 class TokenRefreshAuthenticator @Inject constructor(
     private val tokenStore: CryptoTokenStore,
-    private val authRepository: dagger.Lazy<AuthRepository>
+    private val authRepository: dagger.Lazy<AuthRepository>,
+    private val preferencesStore: PreferencesStore
 ) : Authenticator {
 
     private val lock = Any()
@@ -95,6 +101,8 @@ class TokenRefreshAuthenticator @Inject constructor(
         val path = response.request.url.encodedPath
         if (AUTH_FREE_SUFFIXES.any { path.endsWith(it) }) return null
         if (responseCount(response) >= 2) return null
+        val serverHost = preferencesStore.getServerBaseUrlFast().toHttpUrlOrNull()?.host
+        if (response.request.url.host != serverHost) return null
 
         val sentToken = response.request.header("Authorization")
             ?.removePrefix("Bearer ")

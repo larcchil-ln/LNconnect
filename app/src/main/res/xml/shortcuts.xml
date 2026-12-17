@@ -22,4 +22,8 @@
             android:targetPackage="com.lnconnect.app"
             android:targetClass="com.lnconnect.app.MainActivity" />
     </shortcut>
+    <share-target android:targetClass="com.lnconnect.app.ShareActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="com.lnconnect.app.SHARE_CHAT" />
+    </share-target>
 </shortcuts>
