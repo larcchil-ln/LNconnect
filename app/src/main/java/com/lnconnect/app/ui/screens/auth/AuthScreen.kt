@@ -186,35 +186,14 @@ fun AuthScreen(
             ) {
                 Spacer(Modifier.height(spacing.xl))
 
-                LNConnectLogo(
-                    size = 76.dp,
-                    modifier = Modifier.offset(y = logoBobY),
-                    contentDescriptionText = stringResource(R.string.cd_app_logo)
+                LoginMascot(
+                    typedLength = uiState.username.length,
+                    watching = focusedField == "username" || focusedField == "displayName",
+                    secret = focusedField == "password",
+                    peek = uiState.passwordVisible,
+                    sad = !uiState.formError.isNullOrBlank()
                 )
-
-                Spacer(Modifier.height(spacing.md))
-
-                Text(
-                    text = stringResource(R.string.auth_welcome),
-                    style = MaterialTheme.typography.headlineLarge.merge(
-                        TextStyle(
-                            brush = Brush.linearGradient(
-                                listOf(colors.textPrimary, colors.primaryEnd)
-                            )
-                        )
-                    ),
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(spacing.xs))
-
-                Text(
-                    text = stringResource(R.string.auth_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
-                    textAlign = TextAlign.Center
-                )
-
+                Spacer(Modifier.height(spacing.sm))
                 Spacer(Modifier.height(spacing.xl))
 
                 GlassCard(
@@ -423,6 +402,13 @@ fun AuthScreen(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(spacing.lg))
+                LNConnectLogo(
+                    size = 56.dp,
+                    modifier = Modifier.offset(y = logoBobY),
+                    contentDescriptionText = stringResource(R.string.cd_app_logo)
+                )
 
                 Spacer(Modifier.height(spacing.xl))
             }

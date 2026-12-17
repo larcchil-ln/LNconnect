@@ -1034,6 +1034,27 @@ class ChatRoomViewModel @Inject constructor(
         voiceAudioPlayer.cycleSpeed()
     }
 
+    fun shareMessages(messages: List<MessageEntity>) {
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(snackbarMessage = "Menyiapkan berkas...") }
+            val ready = messages.mapNotNull { m ->
+                val meta = parseMediaMeta(m.mediaMetaJson)
+                val local = m.localMediaPath?.let { File(it) }?.takeIf { it.exists() }
+                val fallbackExt = when (m.type) {
+                    "image" -> "jpg"; "video" -> "mp4"; "audio" -> "m4a"; else -> "bin"
+                }
+                val name = meta?.fileName?.takeIf { it.isNotBlank() }
+                    ?: local?.name
+                    ?: "LNConnect_${m.createdAt}.$fallbackExt"
+                val file = local ?: m.mediaKey?.let { mediaHelper.downloadMediaToCache(it, name) }
+                file?.let { it to MediaHelper.resolveMimeType(name, meta?.mime) }
+            }
+            val ok = ready.size == messages.size &&
+                mediaHelper.shareFiles(ready.map { it.first }, ready.map { it.second })
+            if (!ok) localFlagsFlow.update { it.copy(snackbarMessage = "Gagal membagikan berkas.") }
+        }
+    }
+
     fun openDocumentMessage(message: MessageEntity) {
         val meta = parseMediaMeta(message.mediaMetaJson)
         val fileName = meta?.fileName?.ifBlank { "berkas" } ?: "berkas"

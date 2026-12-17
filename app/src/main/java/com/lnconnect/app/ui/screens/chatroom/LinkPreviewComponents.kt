@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.width
 import kotlinx.coroutines.delay
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -141,6 +142,8 @@ fun MessageLinkPreviewCard(
                             when {
                                 playingInline && isVerticalVideo -> Modifier.height(440.dp)
                                 playingInline -> Modifier.aspectRatio(16f / 9f)
+                                isVerticalVideo -> Modifier.height(300.dp)
+                                preview.isPlayableVideo -> Modifier.aspectRatio(16f / 9f)
                                 else -> Modifier.height(148.dp)
                             }
                         )
@@ -199,28 +202,7 @@ fun MessageLinkPreviewCard(
                             )
                         }
 
-                        val badgeLabel = when (preview.videoPlatform) {
-                            LinkVideoPlatform.YOUTUBE -> "YouTube"
-                            LinkVideoPlatform.TIKTOK -> "TikTok"
-                            LinkVideoPlatform.VIMEO -> "Vimeo"
-                            LinkVideoPlatform.INSTAGRAM -> "Instagram"
-                            else -> "Video"
-                        }
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.65f),
-                            shape = LNTheme.shapes.pill,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                        ) {
-                            Text(
-                                text = badgeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+
                     }
                     }
                 }
@@ -228,30 +210,18 @@ fun MessageLinkPreviewCard(
 
             Column(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = (preview.siteName ?: preview.domain).uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isOutgoing) Color.White.copy(alpha = 0.78f) else colors.primaryEnd,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                val hasRealTitle = preview.title.isNotBlank() && preview.title != preview.domain
                 Text(
-                    text = preview.title,
+                    text = if (hasRealTitle) preview.title else preview.url,
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (isOutgoing) Color.White else colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (preview.description.isNotBlank() && preview.description != preview.url) {
+                if (!isVerticalVideo && preview.description.isNotBlank() && preview.description != preview.url) {
                     Text(
                         text = preview.description,
                         style = MaterialTheme.typography.bodySmall,
@@ -260,182 +230,43 @@ fun MessageLinkPreviewCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-        }
-    }
-}
-
-@OptIn(UnstableApi::class)
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-fun VideoLinkPlayerDialog(
-    preview: LinkPreviewData,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val entryPoint = remember(context) {
-        EntryPointAccessors.fromApplication(
-            context.applicationContext,
-            LinkPreviewEntryPoint::class.java
-        )
-    }
-
-    val targetUrl = preview.playableUrl ?: preview.url
-    val isDirectStream = preview.videoPlatform == LinkVideoPlatform.DIRECT_VIDEO ||
-        LinkPreviewHelper.isDirectVideoUrl(targetUrl)
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-        ) {
-            if (isDirectStream) {
-                val exoPlayer = remember(targetUrl) {
-                    val okFactory = OkHttpDataSource.Factory(entryPoint.okHttpClient())
-                    val dsFactory = DefaultDataSource.Factory(context, okFactory)
-                    ExoPlayer.Builder(context)
-                        .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
-                        .build()
-                        .apply {
-                            setMediaItem(MediaItem.fromUri(Uri.parse(targetUrl)))
-                            prepare()
-                            playWhenReady = true
-                        }
-                }
-                DisposableEffect(exoPlayer) {
-                    onDispose { exoPlayer.release() }
-                }
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            player = exoPlayer
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .align(Alignment.Center)
-                )
-            } else {
-                var isLoading by remember { mutableStateOf(true) }
-                var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-                DisposableEffect(Unit) {
-                    onDispose {
-                        webViewRef?.apply {
-                            stopLoading()
-                            loadUrl("about:blank")
-                            destroy()
-                        }
-                    }
-                }
-
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            webViewRef = this
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            setBackgroundColor(android.graphics.Color.BLACK)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = true
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    isLoading = false
-                                }
-
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean {
-                                    val scheme = request?.url?.scheme?.lowercase()
-                                    return scheme != "http" && scheme != "https"
-                                }
-                            }
-                            loadUrl(targetUrl)
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 64.dp)
-                )
-
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = LNTheme.colors.primaryEnd,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
-            }
-
-            // Top header bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("video_link_player_close")
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Tutup pemutar", tint = Color.White)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = preview.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = preview.siteName ?: preview.domain,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f),
-                        maxLines = 1
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        runCatching {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(preview.url)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
-                        }
-                    },
-                    modifier = Modifier.testTag("video_link_open_external")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = "Buka di aplikasi asli",
-                        tint = Color.White
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = null,
+                        tint = if (isOutgoing) Color.White.copy(alpha = 0.75f) else colors.iconSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
+                    Text(
+                        text = preview.domain,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isOutgoing) Color.White.copy(alpha = 0.75f) else colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (preview.isPlayableVideo) {
+                        Text(
+                            text = when (preview.videoPlatform) {
+                                LinkVideoPlatform.YOUTUBE -> "YouTube"
+                                LinkVideoPlatform.TIKTOK -> "TikTok"
+                                LinkVideoPlatform.VIMEO -> "Vimeo"
+                                LinkVideoPlatform.INSTAGRAM -> "Instagram"
+                                else -> "Video"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isOutgoing) Color.White.copy(alpha = 0.75f) else colors.primaryEnd,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
     }
 }
-
 
 @Composable
 private fun InlineVideoControl(
@@ -637,30 +468,31 @@ fun ComposerLinkPreview(
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val hasRealTitle = data.title.isNotBlank() && data.title != data.domain
                 Text(
-                    text = (data.siteName ?: data.domain).uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.primaryEnd,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = data.title,
+                    text = if (hasRealTitle) data.title else data.url,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (data.isPlayableVideo) {
+                if (data.description.isNotBlank() && data.description != data.url) {
                     Text(
-                        text = "Ketuk untuk memutar",
+                        text = data.description,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Text(
+                    text = data.domain,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             IconButton(onClick = onDismiss, modifier = Modifier.testTag("composer_link_preview_close")) {
                 Icon(Icons.Rounded.Close, "Tutup pratinjau", tint = colors.textSecondary)

@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.chatroom
 
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -25,7 +26,8 @@ fun SelectionTopBar(
     onReply: (() -> Unit)?,
     onStar: (() -> Unit)?,
     onCopy: (() -> Unit)?,
-    onMore: (() -> Unit)?
+    onMore: (() -> Unit)?,
+    onShare: (() -> Unit)? = null
 ) {
     Surface(color = LNTheme.colors.surface) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -34,6 +36,7 @@ fun SelectionTopBar(
             onReply?.let { Action(Icons.AutoMirrored.Rounded.Reply, "Balas", it) }
             onStar?.let { Action(Icons.Rounded.Star, "Bintangi", it) }
             onCopy?.let { Action(Icons.Rounded.ContentCopy, "Salin pesan", it) }
+            onShare?.let { Action(Icons.Rounded.Share, "Bagikan", it) }
             Action(Icons.Rounded.Delete, "Hapus", onDelete)
             Action(Icons.Rounded.Forward, "Teruskan", onForward)
             onMore?.let { Action(Icons.Rounded.MoreVert, "Lainnya", it) }

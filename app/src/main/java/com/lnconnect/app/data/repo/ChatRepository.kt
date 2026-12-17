@@ -931,6 +931,15 @@ class ChatRepository @Inject constructor(
             replyToBody = replyRef?.body ?: existingMsg?.replyToBody,
             isOutbox = false
         )
+        // Update status log panggilan: jangan tambah unread atau geser urutan chat
+        if (dto.type == "call" && existingMsg != null) {
+            if (existingMsg.deletedAt != null) return
+            chatDao.upsertMessage(
+                entity.copy(isStarred = existingMsg.isStarred, isPinned = existingMsg.isPinned)
+            )
+            purgeHidden()
+            return
+        }
         chatDao.upsertMessage(entity)
         purgeHidden()
 

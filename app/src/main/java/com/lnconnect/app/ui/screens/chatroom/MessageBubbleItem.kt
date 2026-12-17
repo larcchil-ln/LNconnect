@@ -162,10 +162,21 @@ fun SwipeToReplyBubble(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(dragOffset.value.roundToInt(), 0) },
+                .offset { IntOffset(dragOffset.value.roundToInt(), 0) }
+                .holdToSelect(onLongPress),
             horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
         ) {
-            if (isSticker) {
+            if (message.type == "call" && message.deletedAt == null) {
+                ChatBubbleContainer(
+                    isOutgoing = isOutgoing,
+                    showTail = showTail,
+                    isGroupedTop = isGroupedTop,
+                    isGroupedBottom = isGroupedBottom,
+                    modifier = Modifier.widthIn(max = 280.dp).testTag("call_bubble_${message.id}")
+                ) {
+                    CallLogContent(message, isOutgoing)
+                }
+            } else if (isSticker) {
                 // True borderless sticker rendering directly on wallpaper (no bubble container)
                 val stickerModel: Any? = when {
                     !message.localMediaPath.isNullOrBlank() && File(message.localMediaPath).exists() ->
@@ -484,18 +495,20 @@ fun SwipeToReplyBubble(
                             )
                         }
 
-                        if (message.body.isNotBlank()) {
+                        val detectedUrl = remember(message.body, message.deletedAt) {
+                            if (message.deletedAt == null && message.body.isNotBlank()) {
+                                LinkPreviewHelper.extractFirstUrl(message.body)
+                            } else null
+                        }
+                        // Pesan yang isinya hanya tautan tampil sebagai kartu saja (tanpa teks URL), seperti WhatsApp.
+                        val bodyIsOnlyUrl = detectedUrl != null && message.body.trim() == detectedUrl
+
+                        if (message.body.isNotBlank() && !bodyIsOnlyUrl) {
                             Text(
                                 text = message.body,
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = if (isOutgoing) Color.White else colors.textPrimary
                             )
-                        }
-
-                        val detectedUrl = remember(message.body, message.deletedAt) {
-                            if (message.deletedAt == null && message.body.isNotBlank()) {
-                                LinkPreviewHelper.extractFirstUrl(message.body)
-                            } else null
                         }
                         if (detectedUrl != null) {
                             MessageLinkPreviewCard(

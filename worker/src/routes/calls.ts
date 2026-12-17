@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAuth } from "../lib/authMiddleware";
 import { sendFcmDataToUsers } from "../lib/fcm";
+import { syncCallLog } from "../lib/callLog";
 import { pushToUserHub } from "../lib/realtime";
 import type { AppVariables, Env } from "../types";
 
@@ -185,6 +186,8 @@ callRoutes.post("/calls/start", async (c) => {
     .bind(callId, userId, callee_id, chat_id ?? null, kind, startedAt)
     .run();
 
+  await syncCallLog(c.env, callId);
+
   const roomStub = c.env.CALL_ROOM.get(c.env.CALL_ROOM.idFromName(callId));
   await roomStub.fetch("https://call-room.internal/init", {
     method: "POST",
@@ -291,6 +294,8 @@ callRoutes.post("/calls/:id/accept", async (c) => {
     .bind(answeredAt, callId)
     .run();
 
+  await syncCallLog(c.env, callId);
+
   const roomStub = c.env.CALL_ROOM.get(c.env.CALL_ROOM.idFromName(callId));
   const roomRes = await roomStub.fetch("https://call-room.internal/accept", { method: "POST" });
   const buffered = (await roomRes.json().catch(() => ({}))) as {
@@ -335,6 +340,8 @@ callRoutes.post("/calls/:id/reject", async (c) => {
   )
     .bind(endedAt, callId)
     .run();
+
+  await syncCallLog(c.env, callId);
 
   const roomStub = c.env.CALL_ROOM.get(c.env.CALL_ROOM.idFromName(callId));
   await roomStub.fetch("https://call-room.internal/end", { method: "POST" });
@@ -383,6 +390,8 @@ callRoutes.post("/calls/:id/end", async (c) => {
   )
     .bind(nextState, endedAt, reason, callId)
     .run();
+
+  await syncCallLog(c.env, callId);
 
   const roomStub = c.env.CALL_ROOM.get(c.env.CALL_ROOM.idFromName(callId));
   await roomStub.fetch("https://call-room.internal/end", { method: "POST" });

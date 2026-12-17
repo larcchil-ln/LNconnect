@@ -273,6 +273,29 @@ class MediaHelper @Inject constructor(
             }
         }
 
+    fun shareFiles(files: List<File>, mimes: List<String>): Boolean = runCatching {
+        val uris = ArrayList(files.map {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
+        })
+        val types = mimes.map { it.substringBefore('/') }.distinct()
+        val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+            type = when {
+                mimes.distinct().size == 1 -> mimes.first()
+                types.size == 1 -> "${types.first()}/*"
+                else -> "*/*"
+            }
+            if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first())
+            else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            clipData = android.content.ClipData.newRawUri(null, uris.first()).also { clip ->
+                uris.drop(1).forEach { clip.addItem(android.content.ClipData.Item(it)) }
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(send, "Bagikan").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }.isSuccess
+
     fun shareLocalFile(file: File, fileName: String, mime: String): Boolean {
         val uri = FileProvider.getUriForFile(
             context,

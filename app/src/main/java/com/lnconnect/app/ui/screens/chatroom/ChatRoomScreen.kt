@@ -39,6 +39,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
@@ -408,7 +411,7 @@ fun ChatRoomScreen(
                         onClose = { selected = emptySet() },
                         onDelete = { showDeleteSelected = true },
                         onForward = {
-                            viewModel.openForwardSelection(picked.filter { it.deletedAt == null && !it.viewOnce })
+                            viewModel.openForwardSelection(picked.filter { it.deletedAt == null && !it.viewOnce && it.type != "call" })
                             selected = emptySet()
                         },
                         onReply = one?.let { m -> { viewModel.setReplyTo(m); selected = emptySet() } },
@@ -420,7 +423,13 @@ fun ChatRoomScreen(
                             scope.launch { snackbarHostState.showSnackbar("Pesan disalin") }
                             Unit
                         } },
-                        onMore = one?.let { m -> { viewModel.openMessageActions(m); selected = emptySet() } }
+                        onMore = one?.let { m -> { viewModel.openMessageActions(m); selected = emptySet() } },
+                        onShare = picked.takeIf { list ->
+                            list.isNotEmpty() && list.all {
+                                it.deletedAt == null && !it.viewOnce &&
+                                    it.type in setOf("image", "video", "audio", "file")
+                            }
+                        }?.let { list -> { viewModel.shareMessages(list); selected = emptySet() } }
                     ) else Surface(
                         color = colors.surface.copy(alpha = 0.92f),
                         tonalElevation = 4.dp,
@@ -509,7 +518,15 @@ fun ChatRoomScreen(
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = if (!isGroup && chat?.peerOnline == true) colors.online else colors.textSecondary,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                softWrap = false,
+                                                overflow = TextOverflow.Clip,
+                                                // Jika teks terpotong (tertutup ikon telepon/video), gulir otomatis dengan halus.
+                                                modifier = Modifier.basicMarquee(
+                                                    iterations = Int.MAX_VALUE,
+                                                    initialDelayMillis = 1200,
+                                                    repeatDelayMillis = 1500,
+                                                    velocity = 28.dp
+                                                )
                                             )
                                         }
                                     }
@@ -1103,15 +1120,25 @@ fun ChatRoomScreen(
                                 },
                                 trailingIcon = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = { onOpenCamera(false) },
-                                            modifier = Modifier.testTag("chatroom_camera_button")
+                                        // Ikon kamera menyempit & memudar ke samping saat mengetik,
+                                        // sehingga kolom ketik jadi lebih lebar; muncul lagi saat kosong.
+                                        AnimatedVisibility(
+                                            visible = uiState.inputText.isEmpty(),
+                                            enter = fadeIn(tween(180)) +
+                                                expandHorizontally(tween(240), expandFrom = Alignment.End),
+                                            exit = fadeOut(tween(140)) +
+                                                shrinkHorizontally(tween(240), shrinkTowards = Alignment.End)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PhotoCamera,
-                                                contentDescription = "Buka kamera (foto, video, catatan video)",
-                                                tint = colors.iconSecondary
-                                            )
+                                            IconButton(
+                                                onClick = { onOpenCamera(false) },
+                                                modifier = Modifier.testTag("chatroom_camera_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PhotoCamera,
+                                                    contentDescription = "Buka kamera (foto, video, catatan video)",
+                                                    tint = colors.iconSecondary
+                                                )
+                                            }
                                         }
                                         IconButton(
                                             onClick = { showAttachSheet = true },

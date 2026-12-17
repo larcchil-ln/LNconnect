@@ -60,7 +60,8 @@ class LinkPreviewHelper @Inject constructor(
             }
         }.getOrDefault(initial)
 
-        cache[rawUrl] = resolved
+        // Jangan simpan hasil gagal (masih sama dengan pratinjau cepat) agar dicoba lagi nanti.
+        if (resolved != initial) cache[rawUrl] = resolved
         resolved
     }
 
@@ -138,11 +139,25 @@ class LinkPreviewHelper @Inject constructor(
         )
     }
 
+    /**
+     * Ambil metadata Open Graph. Banyak situs (Instagram, Facebook, dll) hanya memberi
+     * metadata ke crawler seperti WhatsApp/Facebook, jadi coba UA crawler dulu, lalu UA browser.
+     */
     private fun fetchOpenGraphPreview(url: String, fallback: LinkPreviewData): LinkPreviewData {
+        for (ua in listOf(CRAWLER_UA, MOBILE_UA)) {
+            val result = runCatching { fetchOpenGraphOnce(url, fallback, ua) }.getOrNull()
+            if (result != null) return result
+        }
+        return fallback
+    }
+
+    /** Mengembalikan null bila halaman tidak memberi judul maupun gambar (supaya UA lain dicoba). */
+    private fun fetchOpenGraphOnce(url: String, fallback: LinkPreviewData, userAgent: String): LinkPreviewData? {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", MOBILE_UA)
+            .header("User-Agent", userAgent)
             .header("Accept", "text/html,application/xhtml+xml")
+            .header("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
             .get()
             .build()
 
@@ -157,11 +172,9 @@ class LinkPreviewHelper @Inject constructor(
                     playableUrl = finalUrl
                 )
             }
-            if (!resp.isSuccessful || !contentType.contains("html")) {
-                return fallback
-            }
-            val html = resp.body?.string()?.take(96_000).orEmpty()
-            if (html.isBlank()) return fallback
+            if (!resp.isSuccessful || !contentType.contains("html")) return null
+            val html = resp.peekBody(262_144).string()
+            if (html.isBlank()) return null
 
             val ogTitle = extractMetaContent(html, "og:title")
                 ?: extractMetaContent(html, "twitter:title")
@@ -169,9 +182,13 @@ class LinkPreviewHelper @Inject constructor(
             val ogDesc = extractMetaContent(html, "og:description")
                 ?: extractMetaContent(html, "twitter:description")
                 ?: extractMetaContent(html, "description")
-            val ogImageRaw = extractMetaContent(html, "og:image")
+            val ogImageRaw = extractMetaContent(html, "og:image:secure_url")
+                ?: extractMetaContent(html, "og:image")
                 ?: extractMetaContent(html, "twitter:image")
+                ?: extractMetaContent(html, "twitter:image:src")
             val ogImage = resolveRelativeUrl(finalUrl, ogImageRaw)
+            if (ogTitle.isNullOrBlank() && ogImage.isNullOrBlank()) return null
+
             val ogSite = extractMetaContent(html, "og:site_name")
             val ogVideo = extractMetaContent(html, "og:video:secure_url")
                 ?: extractMetaContent(html, "og:video:url")
@@ -181,6 +198,9 @@ class LinkPreviewHelper @Inject constructor(
 
             val resolvedTikTokId = extractTikTokVideoId(finalUrl)
             val (platform, playable) = when {
+                // Instagram: pakai halaman embed (URL video CDN-nya bertanda tangan & cepat kedaluwarsa).
+                fallback.videoPlatform == LinkVideoPlatform.INSTAGRAM ->
+                    LinkVideoPlatform.INSTAGRAM to fallback.playableUrl
                 resolvedTikTokId != null -> LinkVideoPlatform.TIKTOK to "https://www.tiktok.com/embed/v2/$resolvedTikTokId"
                 !ogVideo.isNullOrBlank() && isDirectVideoUrl(ogVideo) -> LinkVideoPlatform.DIRECT_VIDEO to ogVideo
                 !ogVideo.isNullOrBlank() -> LinkVideoPlatform.WEB_VIDEO to ogVideo
@@ -203,6 +223,8 @@ class LinkPreviewHelper @Inject constructor(
     }
 
     companion object {
+        private const val CRAWLER_UA =
+            "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
         private const val MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         private const val DESKTOP_UA =
@@ -326,19 +348,30 @@ class LinkPreviewHelper @Inject constructor(
             }
         }
 
+        private val META_TAG_REGEX = Regex("""<meta\b[^>]*>""", RegexOption.IGNORE_CASE)
+        private val ATTR_REGEX = Regex(
+            """([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+            RegexOption.IGNORE_CASE
+        )
+
+        /** Baca semua tag <meta>, urutan atribut bebas, dan tanda kutip di dalam konten aman. */
         private fun extractMetaContent(html: String, key: String): String? {
-            val escaped = Regex.escape(key)
-            val pattern1 = Regex(
-                """<meta[^>]+(?:property|name)\s*=\s*["']$escaped["'][^>]+content\s*=\s*["']([^"']+)["']""",
-                RegexOption.IGNORE_CASE
-            )
-            val pattern2 = Regex(
-                """<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]+(?:property|name)\s*=\s*["']$escaped["']""",
-                RegexOption.IGNORE_CASE
-            )
-            val raw = pattern1.find(html)?.groupValues?.getOrNull(1)
-                ?: pattern2.find(html)?.groupValues?.getOrNull(1)
-            return raw?.let(::decodeHtmlEntities)?.trim()
+            for (tag in META_TAG_REGEX.findAll(html)) {
+                var keyAttr: String? = null
+                var content: String? = null
+                for (m in ATTR_REGEX.findAll(tag.value)) {
+                    val name = m.groupValues[1].lowercase(Locale.US)
+                    val value = m.groupValues[2].ifEmpty { m.groupValues[3] }
+                    when (name) {
+                        "property", "name" -> if (keyAttr == null) keyAttr = value
+                        "content" -> content = value
+                    }
+                }
+                if (keyAttr.equals(key, ignoreCase = true) && !content.isNullOrBlank()) {
+                    return decodeHtmlEntities(content).trim()
+                }
+            }
+            return null
         }
 
         private fun extractHtmlTitle(html: String): String? {
@@ -356,6 +389,12 @@ class LinkPreviewHelper @Inject constructor(
 
         private fun decodeHtmlEntities(input: String): String {
             return input
+                .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
+                    m.groupValues[1].toIntOrNull(16)?.let { String(Character.toChars(it)) } ?: m.value
+                }
+                .replace(Regex("&#(\\d+);")) { m ->
+                    m.groupValues[1].toIntOrNull()?.let { String(Character.toChars(it)) } ?: m.value
+                }
                 .replace("&amp;", "&")
                 .replace("&quot;", "\"")
                 .replace("&#39;", "'")
