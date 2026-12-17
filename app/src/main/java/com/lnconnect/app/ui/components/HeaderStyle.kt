@@ -3,6 +3,7 @@ package com.lnconnect.app.ui.components
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -22,12 +23,43 @@ object HeaderStyle {
         private set
     private var loaded = false
 
+    val effects = listOf("Sinematik", "Kilau", "Partikel", "Aurora", "Diam")
+    var effect by mutableStateOf("Sinematik")
+        private set
+
+    /** Foto header per chat (chatId -> path). Hanya tersimpan di HP ini. */
+    val chatPhotos = mutableStateMapOf<String, String>()
+
     private fun prefs(c: Context) = c.getSharedPreferences("header_style", Context.MODE_PRIVATE)
 
     fun load(c: Context) {
         if (loaded) return
         value = prefs(c).getString("value", "").orEmpty()
+        effect = prefs(c).getString("effect", null) ?: "Sinematik"
+        prefs(c).all.forEach { (k, v) ->
+            if (k.startsWith("chat:") && v is String) chatPhotos[k.removePrefix("chat:")] = v
+        }
         loaded = true
+    }
+
+    fun chooseEffect(c: Context, v: String) {
+        effect = v
+        prefs(c).edit().putString("effect", v).apply()
+    }
+
+    fun setChatPhoto(c: Context, chatId: String, uri: Uri): Boolean = runCatching {
+        val file = File(c.filesDir, "chat_header_${System.currentTimeMillis()}")
+        c.contentResolver.openInputStream(uri)!!.use { input ->
+            file.outputStream().use { input.copyTo(it) }
+        }
+        chatPhotos[chatId]?.let { File(it).delete() }
+        chatPhotos[chatId] = file.absolutePath
+        prefs(c).edit().putString("chat:$chatId", file.absolutePath).apply()
+    }.isSuccess
+
+    fun removeChatPhoto(c: Context, chatId: String) {
+        chatPhotos.remove(chatId)?.let { File(it).delete() }
+        prefs(c).edit().remove("chat:$chatId").apply()
     }
 
     fun set(c: Context, v: String) {

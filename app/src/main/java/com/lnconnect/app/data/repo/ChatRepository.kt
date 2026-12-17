@@ -776,13 +776,14 @@ class ChatRepository @Inject constructor(
     }
 
     suspend fun setChatWallpaperPreset(chatId: String, wallpaperKey: String?): ApiResult<String?> {
-        chatDao.updateWallpaper(chatId, wallpaperKey)
         return try {
             val resp = chatApi.updateWallpaper(chatId, WallpaperRequest(wallpaperKey))
-            if (resp.isSuccessful) ApiResult.Success(wallpaperKey)
-            else ApiResult.Error("Wallpaper disimpan lokal (${resp.code()})")
+            if (resp.isSuccessful) {
+                chatDao.updateWallpaper(chatId, wallpaperKey)
+                ApiResult.Success(wallpaperKey)
+            } else ApiResult.Error("Gagal menyimpan wallpaper (${resp.code()})")
         } catch (_: Exception) {
-            ApiResult.Error("Wallpaper disimpan lokal (sedang offline).")
+            ApiResult.Error("Gagal menyimpan wallpaper (sedang offline).")
         }
     }
 
@@ -1036,7 +1037,7 @@ class ChatRepository @Inject constructor(
         peerUsername = peerUsername,
         peerDisplayName = peerDisplayName,
         peerAvatarKey = peerAvatarKey,
-        wallpaperKey = wallpaperKey ?: existing?.wallpaperKey,
+        wallpaperKey = wallpaperKey,
         disappearingSec = disappearingSec,
         memberCount = memberCount,
         myRole = myRole,

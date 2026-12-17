@@ -18,6 +18,12 @@ import com.lnconnect.app.data.local.ChatLockStore
 import com.lnconnect.app.data.api.PeerUserDto
 import androidx.compose.runtime.saveable.rememberSaveable
 import android.Manifest
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.lnconnect.app.ui.components.AnimatedHeaderPhoto
+import com.lnconnect.app.ui.components.HeaderStyle
+import androidx.compose.material.icons.rounded.Wallpaper
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -198,6 +204,8 @@ fun ChatRoomScreen(
     var showEmojiDrawer by remember { mutableStateOf(false) }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showWallpaperSheet by rememberSaveable { mutableStateOf(false) }
+    remember { HeaderStyle.load(context) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var showDeleteSelected by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -402,6 +410,17 @@ fun ChatRoomScreen(
     // Cahaya latar diredam agar pesan lebih mudah dibaca
     AuroraBackground(intensity = 0.35f) {
         Box(modifier = Modifier.fillMaxSize()) {
+            chat?.wallpaperKey?.takeIf { it.isNotBlank() }?.let { key ->
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(MediaHelper.buildMediaRequestUrl(key))
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Scaffold(
                 containerColor = Color.Transparent,
                 snackbarHost = { PillSnackbarHost(snackbarHostState) },
@@ -441,6 +460,10 @@ fun ChatRoomScreen(
                         shadowElevation = if (colors.isDark) 8.dp else 3.dp,
                         border = BorderStroke(1.dp, glassStrokeBrush())
                     ) {
+                        Box {
+                        HeaderStyle.chatPhotos[uiState.chatId]?.let { path ->
+                            AnimatedHeaderPhoto(path, HeaderStyle.effect, colors.background.copy(alpha = 0.45f), Modifier.matchParentSize())
+                        }
                         Column {
                             Row(
                                 modifier = Modifier
@@ -618,6 +641,14 @@ fun ChatRoomScreen(
                                                 viewModel.setShowScheduleSheet(true)
                                             }
                                         )
+                                        DropdownMenuItem(
+                                            text = { Text("Wallpaper") },
+                                            leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                showWallpaperSheet = true
+                                            }
+                                        )
                                         if (!isGroup && chat?.peerUserId != null) {
                                             DropdownMenuItem(
                                                 text = { Text("Blokir Pengguna", color = colors.danger) },
@@ -732,6 +763,7 @@ fun ChatRoomScreen(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1380,6 +1412,17 @@ fun ChatRoomScreen(
             }
         )
     }
+    if (showWallpaperSheet) {
+        WallpaperSheet(
+            chatId = uiState.chatId,
+            hasWallpaper = !chat?.wallpaperKey.isNullOrBlank(),
+            onSetWallpaper = viewModel::setWallpaper,
+            onRemoveWallpaper = viewModel::removeWallpaper,
+            onMessage = viewModel::showInfoMessage,
+            onDismiss = { showWallpaperSheet = false }
+        )
+    }
+
     if (showClearConfirm) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showClearConfirm = false },

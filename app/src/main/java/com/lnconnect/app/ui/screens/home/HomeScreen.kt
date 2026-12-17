@@ -489,13 +489,9 @@ private fun PremiumHeader(
             .background(Brush.linearGradient(gradient))
     ) {
     if (photo != null) {
-        AsyncImage(
-            model = java.io.File(photo),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize()
+        com.lnconnect.app.ui.components.AnimatedHeaderPhoto(
+            photo, HeaderStyle.effect, Color.Black.copy(alpha = 0.42f), Modifier.matchParentSize()
         )
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.42f)))
     }
     Column(
         modifier = Modifier
@@ -699,12 +695,12 @@ private fun FloatingPillBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 28.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .widthIn(max = 460.dp)
+                .widthIn(max = 380.dp)
                 .fillMaxWidth()
                 .clip(LNTheme.shapes.pill)
                 .hazeEffect(
@@ -722,7 +718,7 @@ private fun FloatingPillBottomBar(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(8.dp)
+                    .padding(4.dp)
             ) {
                 val tabWidth = maxWidth / tabs.size
                 val tabWidthPx = with(density) { tabWidth.toPx() }
@@ -730,7 +726,7 @@ private fun FloatingPillBottomBar(
                 Box(
                     modifier = Modifier
                         .offset { IntOffset((tabWidthPx * continuousPosition).roundToInt(), 0) }
-                        .size(width = tabWidth, height = 64.dp)
+                        .size(width = tabWidth, height = 48.dp)
                         .clip(LNTheme.shapes.pill)
                         .background(colors.primaryBrush)
                 )
@@ -749,7 +745,7 @@ private fun FloatingPillBottomBar(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(64.dp)
+                                .height(48.dp)
                                 .clip(LNTheme.shapes.pill)
                                 .clickable { onSelect(index) }
                                 .minimumInteractiveComponentSize()
@@ -766,7 +762,7 @@ private fun FloatingPillBottomBar(
                                         contentDescription = stringResource(tab.labelRes),
                                         tint = contentColor,
                                         modifier = Modifier
-                                            .size(28.dp)
+                                            .size(22.dp)
                                             .scale(iconScale)
                                     )
                                     if (index == 0 && chatUnread > 0) {
@@ -791,7 +787,7 @@ private fun FloatingPillBottomBar(
                                 }
                                 Text(
                                     text = stringResource(tab.labelRes),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = contentColor,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                                 )

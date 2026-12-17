@@ -603,6 +603,21 @@ class ChatRoomViewModel @Inject constructor(
         }
     }
 
+    fun setWallpaper(uri: Uri) {
+        viewModelScope.launch {
+            showInfoMessage("Mengunggah wallpaper...")
+            val res = chatRepository.setChatWallpaperFromUri(chatId, uri)
+            showInfoMessage(if (res is ApiResult.Error) res.message else "Wallpaper diperbarui")
+        }
+    }
+
+    fun removeWallpaper() {
+        viewModelScope.launch {
+            val res = chatRepository.setChatWallpaperPreset(chatId, null)
+            showInfoMessage(if (res is ApiResult.Error) res.message else "Wallpaper dihapus")
+        }
+    }
+
     fun updateGroupAvatar(uri: Uri) {
         viewModelScope.launch {
             groupSheetFlow.update { it.copy(isBusy = true) }

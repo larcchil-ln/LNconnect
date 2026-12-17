@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -192,31 +194,7 @@ fun CallOverlay(
         return
     }
 
-    // Di luar Beranda: pil diam di tengah, tepat di bawah bar atas (tidak perlu digeser).
-    AnimatedVisibility(
-        visible = call.isMinimizedInApp && CallPillHost.headers == 0,
-        enter = scaleIn(tween(200), initialScale = 0.92f) + fadeIn(tween(200)),
-        exit = fadeOut(tween(120))
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(top = 68.dp, start = 16.dp, end = 16.dp),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            CallPill(
-                call = call,
-                remoteVideoTrack = remoteVideoTrack,
-                eglContext = eglContext,
-                onExpand = { callManager.setMinimizedInApp(false) },
-                onEnd = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    callManager.endActiveCall()
-                }
-            )
-        }
-    }
+    // Pil/bar panggilan yang diperkecil kini ditangani CallTopBannerHost (MainActivity) & header Beranda.
 
     AnimatedVisibility(
         visible = !call.isMinimizedInApp,
@@ -540,15 +518,19 @@ private fun ActiveCallScreen(
     ) {
         if (mainTrack == null) {
             AuroraBackground {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(top = 64.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         UserAvatar(
                             name = call.peerName,
                             avatarKey = call.peerAvatarKey,
-                            size = 128.dp,
+                            size = 148.dp,
                             showOnlineDot = false
                         )
                         Text(
@@ -557,10 +539,12 @@ private fun ActiveCallScreen(
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
+                        // Waktu/status: putih di mode gelap, hitam di mode terang.
                         Text(
                             text = statusLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (connected) colors.online else colors.primaryEnd
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (colors.isDark) Color.White else Color.Black
                         )
                         if (call.remoteMuted) {
                             Text(
@@ -648,9 +632,7 @@ private fun ActiveCallScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 18.dp),
+                .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -660,6 +642,7 @@ private fun ActiveCallScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.textPrimary,
                     modifier = Modifier
+                        .padding(horizontal = 12.dp)
                         .background(colors.elevated, LNTheme.shapes.pill)
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 )
@@ -708,20 +691,9 @@ private fun ActiveCallScreen(
                 }
             }
 
-            Surface(
-                shape = LNTheme.shapes.pill,
-                color = colors.surface.copy(alpha = 0.88f),
-                border = BorderStroke(1.dp, colors.glassBorderBrush),
-                shadowElevation = 20.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    // Suara: Video, Bisukan, Ponsel, Matikan. Video: + Putar.
-                    CallControlCircleButton(
+            val controls = buildList {
+                add(
+                    CallControl(
                         icon = if (isVideoCall && !call.isCameraEnabled) LnIcons.VideoOff else LnIcons.Video,
                         label = if (isVideoCall) "Kamera" else "Video",
                         active = isVideoCall && !call.isCameraEnabled,
@@ -729,14 +701,18 @@ private fun ActiveCallScreen(
                         onClick = onToggleCamera,
                         tag = "call_btn_camera"
                     )
-                    CallControlCircleButton(
+                )
+                add(
+                    CallControl(
                         icon = if (call.isMuted) LnIcons.MicOff else LnIcons.Mic,
                         label = if (call.isMuted) "Buka Mic" else "Bisukan",
                         active = call.isMuted,
                         onClick = onToggleMute,
                         tag = "call_btn_mute"
                     )
-                    CallControlCircleButton(
+                )
+                add(
+                    CallControl(
                         icon = when (call.audioRoute) {
                             CallAudioRoute.SPEAKER -> LnIcons.Speaker
                             CallAudioRoute.BLUETOOTH -> LnIcons.Bluetooth
@@ -748,16 +724,20 @@ private fun ActiveCallScreen(
                         onClick = onCycleAudioRoute,
                         tag = "call_btn_audio"
                     )
-                    if (hasLocal) {
-                        CallControlCircleButton(
+                )
+                if (hasLocal) {
+                    add(
+                        CallControl(
                             icon = LnIcons.Flip,
                             label = "Putar",
                             active = false,
                             onClick = onSwitchCamera,
                             tag = "call_btn_switch_camera"
                         )
-                    }
-                    CallControlCircleButton(
+                    )
+                }
+                add(
+                    CallControl(
                         icon = LnIcons.HangUp,
                         label = "Matikan",
                         active = false,
@@ -765,11 +745,68 @@ private fun ActiveCallScreen(
                         onClick = onEndCall,
                         tag = "call_btn_end"
                     )
+                )
+            }
+
+            // Panel bawah menempel ke tepi layar, sudut atas membulat.
+            Surface(
+                shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
+                color = colors.surface.copy(alpha = if (isVideoCall) 0.88f else 0.94f),
+                border = BorderStroke(1.dp, colors.glassBorderBrush),
+                shadowElevation = 20.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isVideoCall) {
+                    // Video call: satu baris supaya gambar lawan bicara tetap terlihat.
+                    Row(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 18.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(Modifier.weight(1f)) { }
+                        controls.forEach { c ->
+                            CallControlCircleButton(c, size = 60.dp, modifier = Modifier.weight(1.4f))
+                        }
+                        Box(Modifier.weight(1f)) { }
+                    }
+                } else {
+                    // Panggilan suara: kisi 2x2 dengan tombol besar.
+                    Column(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = 32.dp, vertical = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp)
+                    ) {
+                        controls.chunked(2).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                rowItems.forEach { c ->
+                                    CallControlCircleButton(c, size = 76.dp, modifier = Modifier.weight(1f))
+                                }
+                                if (rowItems.size == 1) Box(Modifier.weight(1f)) { }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+private data class CallControl(
+    val icon: ImageVector,
+    val label: String,
+    val active: Boolean,
+    val onClick: () -> Unit,
+    val tag: String,
+    val enabled: Boolean = true,
+    val background: Color? = null
+)
 
 @Composable
 private fun RoundIconButton(
@@ -792,39 +829,35 @@ private fun RoundIconButton(
 
 @Composable
 private fun CallControlCircleButton(
-    icon: ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    tag: String,
-    enabled: Boolean = true,
-    background: Color? = null
+    control: CallControl,
+    size: Dp,
+    modifier: Modifier = Modifier
 ) {
     val colors = LNTheme.colors
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.alpha(if (enabled) 1f else 0.4f)
+        modifier = modifier.alpha(if (control.enabled) 1f else 0.4f)
     ) {
         Box(
             modifier = Modifier
-                .size(52.dp)
+                .size(size)
                 .clip(CircleShape)
-                .background(background ?: if (active) colors.primaryStart else colors.elevated)
-                .clickable(enabled = enabled, onClick = onClick)
-                .testTag(tag),
+                .background(control.background ?: if (control.active) colors.primaryStart else colors.elevated)
+                .clickable(enabled = control.enabled, onClick = control.onClick)
+                .testTag(control.tag),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active || background != null) Color.White else colors.textPrimary,
-                modifier = Modifier.size(24.dp)
+                imageVector = control.icon,
+                contentDescription = control.label,
+                tint = if (control.active || control.background != null) Color.White else colors.textPrimary,
+                modifier = Modifier.size(size * 0.46f)
             )
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
+            text = control.label,
+            style = MaterialTheme.typography.labelMedium,
             color = colors.textSecondary,
             maxLines = 1
         )

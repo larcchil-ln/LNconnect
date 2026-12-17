@@ -1,5 +1,7 @@
 package com.lnconnect.app.ui.screens.settings
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -762,8 +764,15 @@ private fun HeaderStylePicker(onShowSnackbar: (String) -> Unit) {
     val colors = LNTheme.colors
     remember { com.lnconnect.app.ui.components.HeaderStyle.load(context) }
     val style = com.lnconnect.app.ui.components.HeaderStyle
+    var cropUri by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<android.net.Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null && !style.setPhoto(context, uri)) onShowSnackbar("Foto gagal dimuat")
+        cropUri = uri
+    }
+    cropUri?.let { source ->
+        com.lnconnect.app.ui.components.CropDialog(source, aspect = 1.5f, allowDim = true, onDismiss = { cropUri = null }) {
+            cropUri = null
+            if (!style.setPhoto(context, it)) onShowSnackbar("Foto gagal dimuat")
+        }
     }
     val options = listOf("" to listOf(colors.primaryStart, colors.primaryEnd)) + style.presets
 
@@ -792,5 +801,17 @@ private fun HeaderStylePicker(onShowSnackbar: (String) -> Unit) {
         }
     ) {
         Text(if (style.value.startsWith("photo:")) "Ganti foto latar" else "Pakai foto dari galeri")
+    }
+    if (style.value.startsWith("photo:")) {
+        Text("Efek animasi", style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            style.effects.forEach { name ->
+                androidx.compose.material3.FilterChip(
+                    selected = style.effect == name,
+                    onClick = { style.chooseEffect(context, name) },
+                    label = { Text(name) }
+                )
+            }
+        }
     }
 }

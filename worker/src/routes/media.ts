@@ -139,7 +139,7 @@ mediaRoutes.get("/media/*", async (c) => {
 
   // Authorize chat/status media
   const parts = key.split("/");
-  if (parts[0] === "chats" && parts.length >= 3) {
+  if ((parts[0] === "chats" || parts[0] === "wallpapers") && parts.length >= 3) {
     const chatId = parts[1];
     if (chatId !== userId) {
       const member = await c.env.DB.prepare(

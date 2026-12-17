@@ -30,6 +30,7 @@ import com.lnconnect.app.data.local.UserPreferences
 import com.lnconnect.app.push.PushNotificationHelper
 import com.lnconnect.app.ui.navigation.LNConnectNavHost
 import com.lnconnect.app.ui.screens.call.CallOverlay
+import com.lnconnect.app.ui.screens.call.CallTopBannerHost
 import com.lnconnect.app.ui.theme.LNConnectTheme
 import com.lnconnect.app.ui.theme.LNTheme
 import com.lnconnect.app.ui.screens.call.LocalCallManager
@@ -120,10 +121,15 @@ class MainActivity : ComponentActivity() {
                 }
                 CompositionLocalProvider(LocalCallManager provides callManager) {
                 Box(modifier = Modifier.fillMaxSize().background(appBackground)) {
-                    LNConnectNavHost(
-                        pendingOpenChatId = pendingOpenChatId,
-                        onConsumeOpenChatId = { pendingOpenChatId = null }
-                    )
+                    CallTopBannerHost(
+                        inPip = com.lnconnect.app.ui.screens.call.rememberIsInPipMode(),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        LNConnectNavHost(
+                            pendingOpenChatId = pendingOpenChatId,
+                            onConsumeOpenChatId = { pendingOpenChatId = null }
+                        )
+                    }
                     CallOverlay(
                         callManager = callManager,
                         pendingAutoAnswer = pendingAutoAnswer,
