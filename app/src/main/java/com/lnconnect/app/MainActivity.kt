@@ -31,6 +31,12 @@ import com.lnconnect.app.push.PushNotificationHelper
 import com.lnconnect.app.ui.navigation.LNConnectNavHost
 import com.lnconnect.app.ui.screens.call.CallOverlay
 import com.lnconnect.app.ui.theme.LNConnectTheme
+import com.lnconnect.app.ui.theme.LNTheme
+import com.lnconnect.app.ui.screens.call.LocalCallManager
+import android.graphics.drawable.ColorDrawable
+import androidx.compose.foundation.background
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.toArgb
 import com.lnconnect.app.ui.theme.ThemeMode
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -106,7 +112,14 @@ class MainActivity : ComponentActivity() {
                 accentPreset = prefs.accentPreset,
                 dynamicColor = prefs.dynamicColor
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                // Window & akar aplikasi mengikuti warna tema aplikasi (bukan mode HP),
+                // supaya tidak ada kilatan putih saat transisi layar.
+                val appBackground = LNTheme.colors.background
+                LaunchedEffect(appBackground) {
+                    window.setBackgroundDrawable(ColorDrawable(appBackground.toArgb()))
+                }
+                CompositionLocalProvider(LocalCallManager provides callManager) {
+                Box(modifier = Modifier.fillMaxSize().background(appBackground)) {
                     LNConnectNavHost(
                         pendingOpenChatId = pendingOpenChatId,
                         onConsumeOpenChatId = { pendingOpenChatId = null }
@@ -117,6 +130,7 @@ class MainActivity : ComponentActivity() {
                         onConsumeAutoAnswer = { pendingAutoAnswer = false },
                         onEnterSystemPip = { enterVideoPipIfSupported() }
                     )
+                }
                 }
             }
         }

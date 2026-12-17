@@ -107,6 +107,11 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lnconnect.app.R
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.lnconnect.app.ui.components.HeaderStyle
+import com.lnconnect.app.ui.screens.call.HeaderCallPill
 import com.lnconnect.app.data.ws.SocketState
 import com.lnconnect.app.ui.components.AuroraBackground
 import com.lnconnect.app.ui.components.LNConnectLogo
@@ -306,7 +311,8 @@ fun HomeScreen(
                             username = uiState.user?.username,
                             socketState = uiState.socketState,
                             avatarKey = uiState.user?.avatarKey,
-                            onOpenProfile = { showProfile = true }
+                            onOpenProfile = { showProfile = true },
+                            callPillEnabled = !showProfile
                         )
                     },
                     bottomBar = {
@@ -447,9 +453,16 @@ private fun PremiumHeader(
     username: String?,
     socketState: SocketState,
     avatarKey: String?,
-    onOpenProfile: () -> Unit
+    onOpenProfile: () -> Unit,
+    callPillEnabled: Boolean
 ) {
     val colors = LNTheme.colors
+    val context = LocalContext.current
+    remember { HeaderStyle.load(context) }
+    val style = HeaderStyle.value
+    val photo = style.removePrefix("photo:").takeIf { style.startsWith("photo:") }
+    val gradient = HeaderStyle.presets.firstOrNull { it.first == style }?.second
+        ?: listOf(colors.primaryStart, colors.primaryEnd)
 
     var hour by remember { mutableStateOf(currentHour()) }
     LaunchedEffect(Unit) {
@@ -469,11 +482,24 @@ private fun PremiumHeader(
 
     val headerShape = RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)
 
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(headerShape)
+            .background(Brush.linearGradient(gradient))
+    ) {
+    if (photo != null) {
+        AsyncImage(
+            model = java.io.File(photo),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize()
+        )
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.42f)))
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(headerShape)
-            .background(Brush.linearGradient(listOf(colors.primaryStart, colors.primaryEnd)))
             .drawBehind {
                 drawRect(
                     brush = Brush.radialGradient(
@@ -509,12 +535,13 @@ private fun PremiumHeader(
 
         Text(
             text = greeting,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            color = Color.White.copy(alpha = 0.92f)
+            style = MaterialTheme.typography.displayMedium,
+            color = Color.White.copy(alpha = 0.92f),
+            maxLines = 1
         )
         Text(
             text = "Hai, $firstName",
-            style = MaterialTheme.typography.displayMedium,
+            style = MaterialTheme.typography.displayLarge,
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -559,6 +586,12 @@ private fun PremiumHeader(
                 }
             }
         }
+        Box(
+            modifier = Modifier.weight(1f).height(56.dp).padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            HeaderCallPill(enabled = callPillEnabled)
+        }
         val profileLabel = stringResource(R.string.nav_profile)
         Box(
             modifier = Modifier
@@ -578,6 +611,7 @@ private fun PremiumHeader(
             )
         }
         }
+    }
     }
 }
 

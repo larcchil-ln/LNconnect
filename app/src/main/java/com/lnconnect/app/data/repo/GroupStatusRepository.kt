@@ -1,6 +1,7 @@
 package com.lnconnect.app.data.repo
 
 import android.net.Uri
+import kotlinx.coroutines.withTimeoutOrNull
 import com.lnconnect.app.data.api.AddGroupMembersRequest
 import com.lnconnect.app.data.api.ChatApi
 import com.lnconnect.app.data.api.CreateGroupRequest
@@ -27,7 +28,8 @@ class GroupStatusRepository @Inject constructor(
     private val chatApi: ChatApi,
     private val chatDao: ChatDao,
     private val chatRepository: ChatRepository,
-    private val mediaHelper: MediaHelper
+    private val mediaHelper: MediaHelper,
+    private val statusCache: StatusCache
 ) {
     suspend fun createGroup(title: String, memberIds: List<String>): ApiResult<ChatEntity> {
         return try {
@@ -149,11 +151,15 @@ class GroupStatusRepository @Inject constructor(
     }
 
     // Status (Stories)
+    suspend fun cachedStatuses(): List<StatusGroupDto> = statusCache.read()
+
     suspend fun getStatuses(): ApiResult<List<StatusGroupDto>> {
         return try {
-            val resp = chatApi.getStatuses()
+            val resp = withTimeoutOrNull(15_000L) { chatApi.getStatuses() }
+                ?: return ApiResult.Error("Jaringan lambat — tarik untuk coba lagi.")
             val body = resp.body()
             if (resp.isSuccessful && body != null) {
+                statusCache.write(body.groups)
                 ApiResult.Success(body.groups)
             } else {
                 ApiResult.Error("Gagal memuat status (${resp.code()})")

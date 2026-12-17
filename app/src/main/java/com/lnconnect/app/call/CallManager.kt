@@ -1,5 +1,9 @@
 package com.lnconnect.app.call
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -76,6 +80,10 @@ data class ActiveCallState(
     val effects: VideoEffects = VideoEffects()
 )
 
+private const val RING_TIMEOUT_MS = 60_000L
+private const val CONNECT_TIMEOUT_MS = 30_000L
+private const val RECONNECT_TIMEOUT_MS = 30_000L
+
 @Singleton
 class CallManager @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -113,6 +121,50 @@ class CallManager @Inject constructor(
         observeRealtimeCallEvents()
         observeAudioState()
         observeFx()
+        observeCallHealth()
+    }
+
+    /** Batas waktu supaya panggilan tidak menggantung saat jaringan bermasalah. */
+    private fun observeCallHealth() {
+        scope.launch {
+            _activeCall.map { it?.callId to it?.phase }
+                .distinctUntilChanged()
+                .collectLatest { (_, phase) ->
+                    when (phase) {
+                        CallPhase.RINGING_OUTGOING, CallPhase.RINGING_INCOMING -> {
+                            delay(RING_TIMEOUT_MS)
+                            hangUp("Tidak terjawab")
+                        }
+                        CallPhase.CONNECTING -> {
+                            delay(CONNECT_TIMEOUT_MS)
+                            hangUp("Gagal tersambung")
+                        }
+                        CallPhase.CONNECTED -> watchConnection()
+                        else -> Unit
+                    }
+                }
+        }
+    }
+
+    private suspend fun watchConnection() {
+        webRtcClient.iceState
+            .map {
+                it == PeerConnection.IceConnectionState.DISCONNECTED ||
+                    it == PeerConnection.IceConnectionState.FAILED
+            }
+            .distinctUntilChanged()
+            .collectLatest { lost ->
+                if (!lost) return@collectLatest
+                delay(3_000) // beri kesempatan pulih sendiri
+                val gaveUp = withTimeoutOrNull(RECONNECT_TIMEOUT_MS) {
+                    while (true) {
+                        // Hanya penelepon yang menawar ulang, agar tidak bentrok.
+                        if (_activeCall.value?.isIncoming == false) webRtcClient.restartIce()
+                        delay(8_000)
+                    }
+                } == null
+                if (gaveUp) hangUp("Koneksi terputus")
+            }
     }
 
     private fun observeFx() {
@@ -223,6 +275,7 @@ class CallManager @Inject constructor(
             return
         }
 
+        endDismissJob?.cancel()
         pendingIncomingOfferSdp = null
         _activeCall.value = ActiveCallState(
             callId = call.id,
@@ -326,7 +379,11 @@ class CallManager @Inject constructor(
                 )
             }
 
-            when (val res = callRepository.acceptCall(current.callId)) {
+            val res = callRepository.acceptCall(current.callId)
+            // Pengguna bisa saja sudah menutup saat jaringan lambat.
+            val latest = _activeCall.value
+            if (latest?.callId != current.callId || latest.phase == CallPhase.ENDED) return@launch
+            when (res) {
                 is ApiResult.Success -> {
                     val data = res.data
                     audioController.startCommunicationAudio(preferSpeaker = useVideo)
@@ -360,31 +417,32 @@ class CallManager @Inject constructor(
     }
 
     fun rejectIncomingCall() {
-        val current = _activeCall.value ?: return
-        scope.launch {
-            audioController.stopTones()
-            CallForegroundService.cancelIncomingNotification(context)
-            callRepository.rejectCall(current.callId)
-            finishCallLocally("Panggilan ditolak")
-        }
+        hangUp("Panggilan ditolak")
     }
 
     fun endActiveCall() {
+        hangUp("Panggilan berakhir")
+    }
+
+    /** Tutup di HP dulu (instan), baru beri tahu server di belakang layar. */
+    private fun hangUp(message: String) {
         val current = _activeCall.value ?: return
         if (current.phase == CallPhase.ENDED) return
+        val reject = current.phase == CallPhase.RINGING_INCOMING
+        finishCallLocally(message)
         scope.launch {
-            if (current.phase == CallPhase.RINGING_INCOMING) {
-                callRepository.rejectCall(current.callId)
-            } else {
-                callRepository.endCall(current.callId)
+            for (attempt in 1..3) {
+                val res = if (reject) callRepository.rejectCall(current.callId)
+                else callRepository.endCall(current.callId)
+                if (res is ApiResult.Success) break
+                delay(attempt * 2_000L)
             }
-            finishCallLocally("Panggilan berakhir")
         }
     }
 
     private fun handleRemoteAccepted(callId: String) {
         val current = _activeCall.value ?: return
-        if (current.callId != callId) return
+        if (current.callId != callId || current.phase != CallPhase.RINGING_OUTGOING) return
         audioController.stopTones()
         _activeCall.update { it?.copy(phase = CallPhase.CONNECTING) }
         outgoingBufferedOfferSdp?.let { sdp ->
@@ -624,16 +682,11 @@ class CallManager @Inject constructor(
     }
 
     private fun finishCallLocally(message: String) {
+        if (_activeCall.value?.phase == CallPhase.ENDED) return
         timerJob?.cancel()
         timerJob = null
         outgoingBufferedOfferSdp = null
         pendingIncomingOfferSdp = null
-
-        audioController.release()
-        webRtcClient.closePeerSession()
-        CallForegroundService.stop(context)
-
-        scope.launch { callRepository.refreshCalls() }
 
         _activeCall.update { state ->
             state?.copy(
@@ -642,6 +695,12 @@ class CallManager @Inject constructor(
                 endMessage = message
             )
         }
+
+        runCatching { audioController.release() }
+        webRtcClient.closePeerSession()
+        CallForegroundService.stop(context)
+
+        scope.launch { callRepository.refreshCalls() }
 
         endDismissJob?.cancel()
         endDismissJob = scope.launch {

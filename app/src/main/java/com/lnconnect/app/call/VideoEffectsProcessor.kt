@@ -139,7 +139,7 @@ class VideoEffectsProcessor(private val handler: Handler) : VideoProcessor {
 
         uploadMask()
 
-        val blur = if (fx.background == "buram") renderBlur(input, oes, target, texMatrix, w, h) else null
+        val blur = if (fx.background == "buram" || (fx.background.isNotEmpty() && !hasMask)) renderBlur(input, oes, target, texMatrix, w, h) else null
 
         val program = if (oes) {
             programOes ?: Program(VERTEX, fragment(true)).also { programOes = it }
@@ -358,7 +358,7 @@ class VideoEffectsProcessor(private val handler: Handler) : VideoProcessor {
             lastMask = now
             segmenter().process(image)
                 .addOnSuccessListener(mlExecutor) { result ->
-                    val floats = result.buffer
+                    val floats = result.buffer.order(ByteOrder.nativeOrder())
                     floats.rewind()
                     val size = result.width * result.height
                     val bytes = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
@@ -366,6 +366,7 @@ class VideoEffectsProcessor(private val handler: Handler) : VideoProcessor {
                     bytes.rewind()
                     pendingMask = Mask(bytes, result.width, result.height)
                 }
+                .addOnFailureListener(mlExecutor) { Log.w(TAG, "Segmentasi gagal", it) }
                 .addOnCompleteListener(mlExecutor) { maskBusy = false }
         }
     }
@@ -634,9 +635,9 @@ void main() {
     if (uRot == 90) t = vec2(1.0 - by, bx);
     else if (uRot == 180) t = vec2(1.0 - bx, 1.0 - by);
     else if (uRot == 270) t = vec2(by, 1.0 - bx);
-    float person = uHasMask > 0.5 ? smoothstep(0.35, 0.75, texture2D(uMask, t).r) : 0.0;
+    float person = uHasMask > 0.5 ? smoothstep(0.2, 0.6, texture2D(uMask, t).r) : 0.0;
     vec3 back;
-    if (uBg == 1) {
+    if (uBg == 1 || uHasMask < 0.5) {
       back = vec3(0.0);
       for (int x = -1; x <= 1; x++)
         for (int y = -1; y <= 1; y++)
@@ -645,6 +646,7 @@ void main() {
     } else {
       back = scene(t);
     }
+    // Masker belum siap: tampilkan diri yang diburamkan, jangan hilang.
     c = mix(back, c, person);
   }
   gl_FragColor = vec4(clamp(grade(c), 0.0, 1.0), 1.0);

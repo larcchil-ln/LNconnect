@@ -95,37 +95,18 @@ fun LNConnectNavHost(
         NavHost(
             navController = navController,
             startDestination = LNRoute.Splash,
+            // Geser penuh tanpa fade/scale: layar selalu solid, tidak ada yang tembus.
             enterTransition = {
-                slideInHorizontally(
-                    tween(AppMotion.NormalMs, easing = AppMotion.EmphasizedDecelerate)
-                ) { it / 5 } +
-                    fadeIn(tween(220, easing = AppMotion.SmoothEaseOut))
+                slideInHorizontally(tween(AppMotion.NormalMs, easing = AppMotion.EmphasizedDecelerate)) { it }
             },
             exitTransition = {
-                slideOutHorizontally(
-                    tween(AppMotion.NormalMs, easing = AppMotion.SmoothEaseOut)
-                ) { -it / 7 } +
-                    fadeOut(tween(180)) +
-                    scaleOut(
-                        tween(AppMotion.NormalMs, easing = AppMotion.SmoothEaseOut),
-                        targetScale = 0.96f
-                    )
+                slideOutHorizontally(tween(AppMotion.NormalMs, easing = AppMotion.EmphasizedDecelerate)) { -it / 5 }
             },
             popEnterTransition = {
-                slideInHorizontally(
-                    tween(AppMotion.NormalMs, easing = AppMotion.EmphasizedDecelerate)
-                ) { -it / 7 } +
-                    fadeIn(tween(220, easing = AppMotion.SmoothEaseOut)) +
-                    scaleIn(
-                        tween(AppMotion.NormalMs, easing = AppMotion.EmphasizedDecelerate),
-                        initialScale = 0.96f
-                    )
+                slideInHorizontally(tween(AppMotion.NormalMs, easing = AppMotion.EmphasizedDecelerate)) { -it / 5 }
             },
             popExitTransition = {
-                slideOutHorizontally(
-                    tween(260, easing = AppMotion.EmphasizedDecelerate)
-                ) { it / 5 } +
-                    fadeOut(tween(190))
+                slideOutHorizontally(tween(AppMotion.NormalMs, easing = AppMotion.EmphasizedDecelerate)) { it }
             }
         ) {
             composable<LNRoute.Splash>(

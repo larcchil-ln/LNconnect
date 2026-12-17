@@ -418,6 +418,8 @@ fun ProfileSettingsPane(
                     }
                 }
 
+                HeaderStylePicker(onShowSnackbar)
+
                 Text(
                     text = "Palet Tema",
                     style = MaterialTheme.typography.labelLarge,
@@ -751,5 +753,44 @@ private fun SettingsNavRow(
             contentDescription = null,
             tint = colors.textMuted
         )
+    }
+}
+
+@Composable
+private fun HeaderStylePicker(onShowSnackbar: (String) -> Unit) {
+    val context = LocalContext.current
+    val colors = LNTheme.colors
+    remember { com.lnconnect.app.ui.components.HeaderStyle.load(context) }
+    val style = com.lnconnect.app.ui.components.HeaderStyle
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null && !style.setPhoto(context, uri)) onShowSnackbar("Foto gagal dimuat")
+    }
+    val options = listOf("" to listOf(colors.primaryStart, colors.primaryEnd)) + style.presets
+
+    Text("Latar Header", style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.forEach { (key, gradient) ->
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(androidx.compose.ui.graphics.Brush.linearGradient(gradient))
+                    .border(
+                        if (style.value == key) 3.dp else 1.dp,
+                        if (style.value == key) colors.textPrimary else colors.outline,
+                        androidx.compose.foundation.shape.CircleShape
+                    )
+                    .clickable(onClickLabel = key.ifEmpty { "Ikut tema" }) { style.set(context, key) }
+            )
+        }
+    }
+    androidx.compose.material3.TextButton(
+        onClick = {
+            picker.launch(
+                androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }
+    ) {
+        Text(if (style.value.startsWith("photo:")) "Ganti foto latar" else "Pakai foto dari galeri")
     }
 }

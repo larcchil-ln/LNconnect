@@ -1,5 +1,6 @@
 package com.lnconnect.app.data.repo
 
+import kotlinx.coroutines.withTimeoutOrNull
 import com.lnconnect.app.data.api.AcceptCallResponse
 import com.lnconnect.app.data.api.CallRecordDto
 import com.lnconnect.app.data.api.CallSignalRequest
@@ -24,7 +25,8 @@ class CallRepository @Inject constructor(
 
     suspend fun refreshCalls(): ApiResult<Unit> {
         return try {
-            val resp = chatApi.getCalls()
+            val resp = withTimeoutOrNull(15_000L) { chatApi.getCalls() }
+                ?: return ApiResult.Error("Jaringan lambat — menampilkan riwayat tersimpan.")
             val body = resp.body()
             if (resp.isSuccessful && body != null) {
                 chatDao.upsertCalls(body.calls.map { it.toEntity() })

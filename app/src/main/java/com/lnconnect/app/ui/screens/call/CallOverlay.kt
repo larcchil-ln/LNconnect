@@ -29,7 +29,6 @@ import kotlinx.coroutines.flow.Flow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +38,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -54,7 +52,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,13 +63,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
@@ -87,7 +82,6 @@ import com.lnconnect.app.ui.components.AuroraBackground
 import com.lnconnect.app.ui.components.UserAvatar
 import com.lnconnect.app.ui.theme.LNTheme
 import com.lnconnect.app.ui.theme.rememberReducedMotion
-import kotlin.math.roundToInt
 
 @Composable
 fun rememberIsInPipMode(): Boolean {
@@ -198,21 +192,30 @@ fun CallOverlay(
         return
     }
 
+    // Di luar Beranda: pil diam di tengah, tepat di bawah bar atas (tidak perlu digeser).
     AnimatedVisibility(
-        visible = call.isMinimizedInApp,
-        enter = scaleIn(tween(200)) + fadeIn(tween(200)),
-        exit = scaleOut(tween(180)) + fadeOut(tween(180))
+        visible = call.isMinimizedInApp && CallPillHost.headers == 0,
+        enter = scaleIn(tween(200), initialScale = 0.92f) + fadeIn(tween(200)),
+        exit = fadeOut(tween(120))
     ) {
-        InAppFloatingCallBubble(
-            call = call,
-            remoteVideoTrack = remoteVideoTrack,
-            eglContext = eglContext,
-            onExpand = { callManager.setMinimizedInApp(false) },
-            onEnd = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                callManager.endActiveCall()
-            }
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 68.dp, start = 16.dp, end = 16.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            CallPill(
+                call = call,
+                remoteVideoTrack = remoteVideoTrack,
+                eglContext = eglContext,
+                onExpand = { callManager.setMinimizedInApp(false) },
+                onEnd = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    callManager.endActiveCall()
+                }
+            )
+        }
     }
 
     AnimatedVisibility(
@@ -325,118 +328,6 @@ private fun SystemPipCallView(
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.primaryEnd
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InAppFloatingCallBubble(
-    call: ActiveCallState,
-    remoteVideoTrack: org.webrtc.VideoTrack?,
-    eglContext: org.webrtc.EglBase.Context?,
-    onExpand: () -> Unit,
-    onEnd: () -> Unit
-) {
-    val colors = LNTheme.colors
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(16.dp)
-    ) {
-        Surface(
-            shape = LNTheme.shapes.card,
-            color = colors.surface.copy(alpha = 0.94f),
-            border = BorderStroke(1.5.dp, colors.glassBorderBrush),
-            shadowElevation = 18.dp,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-                .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        offsetX += dragAmount.x
-                        offsetY += dragAmount.y
-                    }
-                }
-                .clickable(onClick = onExpand)
-                .testTag("inapp_call_mini_pip")
-        ) {
-            if (call.kind == "video" && call.remoteVideoEnabled && remoteVideoTrack != null) {
-                Box(modifier = Modifier.size(width = 124.dp, height = 176.dp)) {
-                    WebRtcVideoRenderer(
-                        videoTrack = remoteVideoTrack,
-                        eglBaseContext = eglContext,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (call.phase == CallPhase.CONNECTED) formatCallTimer(call.elapsedSec) else "...",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
-                        )
-                        Icon(
-                            imageVector = LnIcons.Expand,
-                            contentDescription = "Perbesar panggilan",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    UserAvatar(
-                        name = call.peerName,
-                        avatarKey = call.peerAvatarKey,
-                        size = 38.dp,
-                        showOnlineDot = false
-                    )
-                    Column(modifier = Modifier.width(120.dp)) {
-                        Text(
-                            text = call.peerName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (call.phase == CallPhase.CONNECTED) formatCallTimer(call.elapsedSec) else "Menghubungkan...",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.online
-                        )
-                    }
-                    IconButton(
-                        onClick = onEnd,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(colors.danger)
-                    ) {
-                        Icon(
-                            imageVector = LnIcons.HangUp,
-                            contentDescription = "Akhiri panggilan",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
             }
         }
     }

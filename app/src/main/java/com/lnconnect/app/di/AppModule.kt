@@ -1,5 +1,6 @@
 package com.lnconnect.app.di
 
+import okhttp3.Dispatcher
 import android.content.Context
 import androidx.room.Room
 import coil.ImageLoader
@@ -76,6 +77,8 @@ object AppModule {
         }
         return OkHttpClient.Builder()
             .dns(LnDns)
+            // Bawaan OkHttp hanya 5 request sekaligus per server: unduhan foto bisa bikin API antre
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 20 })
             .addInterceptor(mediaCache)
             .addInterceptor(dynamicBaseUrlInterceptor)
             .addInterceptor(authHeaderInterceptor)

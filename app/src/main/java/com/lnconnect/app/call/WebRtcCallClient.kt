@@ -44,8 +44,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 // Ukuran sensor kamera berorientasi lanskap; WebRTC memutar sendiri ke potret.
-private const val CAPTURE_WIDTH = 1280
-private const val CAPTURE_HEIGHT = 720
+private const val CAPTURE_WIDTH = 960
+private const val CAPTURE_HEIGHT = 540
 private const val CAPTURE_FPS = 30
 
 @Singleton
@@ -410,17 +410,26 @@ class WebRtcCallClient @Inject constructor(
             params.degradationPreference = RtpParameters.DegradationPreference.BALANCED
             params.encodings.forEach {
                 it.maxBitrateBps = 2_500_000
+                it.minBitrateBps = 300_000
                 it.maxFramerate = CAPTURE_FPS
             }
             sender.parameters = params
         }
     }
 
-    private fun createOffer(onLocalSdp: (SessionDescription) -> Unit) {
+    private var offerCallback: ((SessionDescription) -> Unit)? = null
+
+    fun restartIce() {
+        offerCallback?.let { createOffer(it, iceRestart = true) }
+    }
+
+    private fun createOffer(onLocalSdp: (SessionDescription) -> Unit, iceRestart: Boolean = false) {
+        offerCallback = onLocalSdp
         val pc = peerConnection ?: return
         val constraints = MediaConstraints().apply {
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
             mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+            if (iceRestart) mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
         }
         pc.createOffer(object : SimpleSdpObserver() {
             override fun onCreateSuccess(desc: SessionDescription?) {
@@ -570,6 +579,7 @@ class WebRtcCallClient @Inject constructor(
         hasRemoteDescription = false
         synchronized(pendingRemoteIce) { pendingRemoteIce.clear() }
 
+        offerCallback = null
         _fxReady.value = false
         runCatching { fxChannel?.unregisterObserver() }
         runCatching { fxChannel?.close() }

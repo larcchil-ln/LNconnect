@@ -149,7 +149,7 @@ fun CallsPane(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refresh()
+                viewModel.refresh(showSpinner = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -235,7 +235,7 @@ fun CallsPane(
 
         PullToRefreshBox(
             isRefreshing = uiState.isRefreshing,
-            onRefresh = viewModel::refresh,
+            onRefresh = { viewModel.refresh() },
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 640.dp)

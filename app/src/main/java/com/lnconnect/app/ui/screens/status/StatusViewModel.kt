@@ -99,7 +99,13 @@ class StatusViewModel @Inject constructor(
     )
 
     init {
-        loadStatuses(isRefresh = false)
+        viewModelScope.launch {
+            val cached = groupStatusRepository.cachedStatuses()
+            if (cached.isNotEmpty()) {
+                internalState.update { it.copy(isLoading = false, groups = cached) }
+            }
+            loadStatuses(isRefresh = false)
+        }
     }
 
     fun loadStatuses(isRefresh: Boolean = true) {

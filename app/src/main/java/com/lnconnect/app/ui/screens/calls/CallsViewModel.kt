@@ -84,12 +84,13 @@ class CallsViewModel @Inject constructor(
     )
 
     init {
-        refresh()
+        // Muat diam-diam: riwayat tersimpan sudah tampil, tidak perlu spinner
+        refresh(showSpinner = false)
     }
 
-    fun refresh() {
+    fun refresh(showSpinner: Boolean = true) {
         viewModelScope.launch {
-            localState.update { it.copy(isRefreshing = true) }
+            localState.update { it.copy(isRefreshing = showSpinner) }
             when (val res = callRepository.refreshCalls()) {
                 is ApiResult.Success -> localState.update { it.copy(isRefreshing = false) }
                 is ApiResult.Error -> localState.update {
