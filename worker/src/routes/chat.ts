@@ -1000,7 +1000,7 @@ chatRoutes.post("/messages/:id/pin", async (c) => {
      WHERE m.id = ? AND m.deleted_at IS NULL`
   )
     .bind(userId, msgId)
-    .first<{ id: string; chat_id: string; type: string; body: string }>();
+    .first<{ id: string; chat_id: string; type: string; body: string; media_meta_json: string | null }>();
   if (!msg) {
     return c.json({ error: "not_found" }, 404);
   }
