@@ -6,6 +6,7 @@ import androidx.room.Room
 import coil.ImageLoader
 import coil.decode.VideoFrameDecoder
 import com.lnconnect.app.BuildConfig
+import com.lnconnect.app.data.api.AiApi
 import com.lnconnect.app.data.api.AuthApi
 import com.lnconnect.app.data.api.AuthHeaderInterceptor
 import com.lnconnect.app.data.api.ChatApi
@@ -121,6 +122,10 @@ object AppModule {
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
     }
+
+    @Provides
+    @Singleton
+    fun provideAiApi(retrofit: Retrofit): AiApi = retrofit.create(AiApi::class.java)
 
     @Provides
     @Singleton

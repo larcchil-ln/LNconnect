@@ -151,6 +151,7 @@ fun HomeScreen(
     onOpenPrivacy: () -> Unit,
     onOpenBlockedUsers: () -> Unit,
     onOpenSessions: () -> Unit,
+    onOpenAi: () -> Unit,
     onLoggedOut: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
     chatListViewModel: ChatListViewModel = hiltViewModel()
@@ -312,6 +313,7 @@ fun HomeScreen(
                             socketState = uiState.socketState,
                             avatarKey = uiState.user?.avatarKey,
                             onOpenProfile = { showProfile = true },
+                            onOpenAi = onOpenAi,
                             callPillEnabled = !showProfile
                         )
                     },
@@ -454,6 +456,7 @@ private fun PremiumHeader(
     socketState: SocketState,
     avatarKey: String?,
     onOpenProfile: () -> Unit,
+    onOpenAi: () -> Unit,
     callPillEnabled: Boolean
 ) {
     val colors = LNTheme.colors
@@ -587,6 +590,34 @@ private fun PremiumHeader(
             contentAlignment = Alignment.Center
         ) {
             HeaderCallPill(enabled = callPillEnabled)
+        }
+        Surface(
+            modifier = Modifier
+                .clip(LNTheme.shapes.pill)
+                .clickable(onClick = onOpenAi)
+                .testTag("nav_ln_ai"),
+            shape = LNTheme.shapes.pill,
+            color = Color.White.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = androidx.compose.material.icons.Icons.Rounded.AddComment,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(17.dp)
+                )
+                Text(
+                    text = "LN AI",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
         val profileLabel = stringResource(R.string.nav_profile)
         Box(

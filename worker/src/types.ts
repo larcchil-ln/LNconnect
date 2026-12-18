@@ -4,6 +4,7 @@ export interface Env {
   RATE_LIMIT_KV: KVNamespace;
   USER_HUB: DurableObjectNamespace;
   CALL_ROOM: DurableObjectNamespace;
+  AI: Ai;
   JWT_SECRET: string;
   ALLOWED_ORIGINS?: string;
   TURN_KEY_ID?: string;
