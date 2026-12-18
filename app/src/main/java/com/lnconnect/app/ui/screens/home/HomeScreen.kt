@@ -606,7 +606,7 @@ private fun PremiumHeader(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = androidx.compose.material.icons.Icons.Rounded.Lightbulb,
+                    imageVector = androidx.compose.material.icons.Icons.Rounded.AddComment,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(17.dp)
