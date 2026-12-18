@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireAuth } from "../lib/authMiddleware";
+import { checkRateLimit } from "../lib/rateLimit";
 import type { AppVariables, Env } from "../types";
 
 const chatSchema = z.object({
@@ -66,7 +67,7 @@ aiRoutes.use("*", async (c, next) => {
 const SYSTEM_PROMPT = `Kamu adalah LN AI, asisten cerdas yang terintegrasi di aplikasi LNConnect.
 Jawab dengan bahasa yang digunakan pengguna; utamakan bahasa Indonesia yang alami, jelas, ramah, dan tidak bertele-tele.
 Kamu dapat membantu pertanyaan umum serta menjelaskan fitur LNConnect. Jangan mengaku dapat mengakses data akun, pesan pribadi, lokasi, atau melakukan tindakan di aplikasi kecuali informasi tersebut benar-benar diberikan melalui konteks.
-Jika tidak yakin, katakan dengan jujur. Jangan mengarang fakta.`;
+Jika tidak yakin, katakan dengan jujur. Jangan mengarang fakta.\nJawab ringkas dan langsung ke inti (sekitar 150-250 kata) kecuali pengguna meminta penjelasan panjang.`;
 
 aiRoutes.post("/ai/chat", async (c) => {
   const { userId } = c.get("auth");
@@ -109,9 +110,14 @@ aiRoutes.post("/ai/chat", async (c) => {
   let answer = "";
   try {
     const ai = c.env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
-    const result = await ai.run(AI_MODEL, { messages, max_tokens: 2048 });
-    answer = extractAnswer(result);
-    if (!answer) console.error("LN AI empty answer, raw:", JSON.stringify(result).slice(0, 500));
+    // Coba sampai 2 kali: percobaan pertama 4096 token, kedua 6000 token bila jawaban kosong
+    // (model "berpikir" bisa menghabiskan jatah token sebelum menulis jawaban).
+    for (const maxTokens of [4096, 6000]) {
+      const result = await ai.run(AI_MODEL, { messages, max_tokens: maxTokens });
+      answer = extractAnswer(result);
+      if (answer) break;
+      console.error("LN AI empty answer, raw:", JSON.stringify(result).slice(0, 500));
+    }
   } catch (error) {
     const detail = error instanceof Error ? error.message : "unknown";
     console.error("LN AI inference failed:", detail);
@@ -147,6 +153,56 @@ aiRoutes.post("/ai/chat", async (c) => {
     console.error("LN AI save failed:", detail);
     // Jawaban AI tetap dikirim ke pengguna walau riwayat gagal disimpan.
     return c.json({ conversation_id: conversationId, answer, created_at: Date.now() });
+  }
+});
+
+
+// ---------- Pembuat gambar ----------
+const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+const imageSchema = z.object({ prompt: z.string().trim().min(3).max(1000) });
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function extractImageBase64(result: unknown): Promise<string> {
+  const r = result as any;
+  if (typeof r?.image === "string" && r.image) return r.image;
+  if (r instanceof ReadableStream) return bytesToBase64(new Uint8Array(await new Response(r).arrayBuffer()));
+  if (r instanceof ArrayBuffer) return bytesToBase64(new Uint8Array(r));
+  if (r instanceof Uint8Array) return bytesToBase64(r);
+  return "";
+}
+
+aiRoutes.post("/ai/image", async (c) => {
+  const { userId } = c.get("auth");
+  const body = await c.req.json().catch(() => null);
+  const parsed = imageSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: "validation_error", message: "Deskripsi gambar terlalu pendek atau terlalu panjang." }, 400);
+
+  const rl = await checkRateLimit(c.env.RATE_LIMIT_KV, `rl:aiimg:${userId}`, 20, 3600);
+  if (!rl.allowed) {
+    return c.json({ error: "rate_limited", message: `Batas pembuatan gambar tercapai. Coba lagi dalam ${Math.ceil(rl.retryAfterSec / 60)} menit.` }, 429);
+  }
+
+  try {
+    const ai = c.env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
+    const result = await ai.run(IMAGE_MODEL, { prompt: parsed.data.prompt, steps: 6 });
+    const imageBase64 = await extractImageBase64(result);
+    if (!imageBase64) {
+      console.error("LN AI image empty, raw:", JSON.stringify(result).slice(0, 300));
+      return c.json({ error: "empty_ai_response", message: "Gambar belum berhasil dibuat. Coba deskripsi lain." }, 502);
+    }
+    return c.json({ image_base64: imageBase64, mime: "image/jpeg" });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "unknown";
+    console.error("LN AI image failed:", detail);
+    return c.json({ error: "ai_unavailable", message: "Pembuat gambar sedang tidak tersedia.", detail: detail.slice(0, 300) }, 503);
   }
 });
 
