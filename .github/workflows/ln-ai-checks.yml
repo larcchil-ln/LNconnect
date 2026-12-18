@@ -38,8 +38,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: worker/package.json
       - name: Install Worker dependencies
         run: npm install --no-audit --no-fund
       - name: Typecheck Worker
