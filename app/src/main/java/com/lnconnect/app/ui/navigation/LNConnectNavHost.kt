@@ -20,6 +20,7 @@ import androidx.navigation.toRoute
 import com.lnconnect.app.ui.screens.auth.AuthScreen
 import com.lnconnect.app.ui.screens.chatroom.ChatRoomScreen
 import com.lnconnect.app.ui.screens.home.HomeScreen
+import com.lnconnect.app.ui.screens.ai.LnAiScreen
 import com.lnconnect.app.ui.screens.media.CameraCaptureScreen
 import com.lnconnect.app.ui.screens.media.MediaViewerScreen
 import com.lnconnect.app.ui.screens.settings.ActiveSessionsScreen
@@ -44,6 +45,9 @@ sealed interface LNRoute {
 
     @Serializable
     data object Home : LNRoute
+
+    @Serializable
+    data object LnAi : LNRoute
 
     @Serializable
     data class ChatRoom(val chatId: String, val openInfo: Boolean = false) : LNRoute
@@ -201,6 +205,9 @@ fun LNConnectNavHost(
                             launchSingleTop = true
                         }
                     },
+                    onOpenAi = {
+                        navController.navigate(LNRoute.LnAi) { launchSingleTop = true }
+                    },
                     onLoggedOut = {
                         navController.navigate(LNRoute.Welcome) {
                             popUpTo(0) { inclusive = true }
@@ -208,6 +215,10 @@ fun LNConnectNavHost(
                         }
                     }
                 )
+            }
+
+            composable<LNRoute.LnAi> {
+                LnAiScreen(onBack = safePopBack)
             }
 
             composable<LNRoute.ChatRoom> { backStackEntry ->
