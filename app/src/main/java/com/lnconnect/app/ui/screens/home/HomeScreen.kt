@@ -313,6 +313,7 @@ fun HomeScreen(
                             socketState = uiState.socketState,
                             avatarKey = uiState.user?.avatarKey,
                             onOpenProfile = { showProfile = true },
+                            onOpenAi = onOpenAi,
                             callPillEnabled = !showProfile
                         )
                     },
@@ -605,7 +606,7 @@ private fun PremiumHeader(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
+                    imageVector = androidx.compose.material.icons.Icons.Rounded.Lightbulb,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(17.dp)
