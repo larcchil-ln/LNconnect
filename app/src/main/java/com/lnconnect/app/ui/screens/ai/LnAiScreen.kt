@@ -12,11 +12,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,12 +75,17 @@ fun LnAiScreen(
     val colors = LNTheme.colors
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var prompt by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
     var imageMode by remember { mutableStateOf(false) }
     var shareImagePath by remember { mutableStateOf<String?>(null) }
     var pickedChats by remember { mutableStateOf(setOf<String>()) }
     val context = LocalContext.current
     val chats by viewModel.chats.collectAsStateWithLifecycle(emptyList())
     val lockedChats by ChatLockStore.locked.collectAsStateWithLifecycle()
+    LaunchedEffect(state.messages.size, state.isSending, state.error) {
+        val total = listState.layoutInfo.totalItemsCount
+        if (total > 0) listState.animateScrollToItem(total - 1)
+    }
     LaunchedEffect(state.notice) {
         state.notice?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
@@ -89,10 +98,11 @@ fun LnAiScreen(
         Triple(Icons.Rounded.Translate, "Terjemahkan teks", "Terjemahkan kalimat ini ke bahasa Inggris.")
     )
 
-    Column(Modifier.fillMaxSize().background(colors.background)) {
+    Column(Modifier.fillMaxSize().background(colors.background).imePadding()) {
         Row(
             modifier = Modifier.fillMaxWidth()
                 .background(Brush.horizontalGradient(listOf(colors.primaryStart, colors.primaryEnd)))
+                .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -116,6 +126,7 @@ fun LnAiScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -236,6 +247,7 @@ fun LnAiScreen(
         }
 
         Surface(color = colors.surface, shadowElevation = 8.dp) {
+            Column(Modifier.navigationBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -279,6 +291,7 @@ fun LnAiScreen(
                 color = colors.textSecondary,
                 style = MaterialTheme.typography.labelSmall
             )
+            }
         }
     }
 
