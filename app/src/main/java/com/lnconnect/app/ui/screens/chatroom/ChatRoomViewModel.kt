@@ -26,6 +26,7 @@ import com.lnconnect.app.data.media.VoiceAudioPlayer
 import com.lnconnect.app.data.media.VoicePlaybackState
 import com.lnconnect.app.data.media.VoiceRecordState
 import com.lnconnect.app.data.media.VoiceRecorder
+import com.lnconnect.app.data.repo.AiRepository
 import com.lnconnect.app.data.repo.ApiResult
 import com.lnconnect.app.data.repo.AuthRepository
 import com.lnconnect.app.data.repo.ChatRepository
@@ -38,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -89,6 +91,17 @@ data class ChatRoomUiState(
     val snackbarMessage: String? = null
 )
 
+/** Status panel "Tanya LN AI" untuk satu pesan di chat. */
+data class AskAiState(
+    val message: MessageEntity,
+    val mode: String = "answer",
+    val isLoading: Boolean = true,
+    val answer: String? = null,
+    val error: String? = null,
+    val customQuestion: String? = null,
+    val sent: Boolean = false
+)
+
 @HiltViewModel
 class ChatRoomViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -101,8 +114,73 @@ class ChatRoomViewModel @Inject constructor(
     private val stickerStore: StickerStore,
     private val voiceRecorder: VoiceRecorder,
     private val voiceAudioPlayer: VoiceAudioPlayer,
-    private val callManager: CallManager
+    private val callManager: CallManager,
+    private val aiRepository: AiRepository
 ) : ViewModel() {
+
+    private val _askAi = MutableStateFlow<AskAiState?>(null)
+    val askAi: StateFlow<AskAiState?> = _askAi.asStateFlow()
+    private var askAiJob: Job? = null
+
+    /** Buka panel LN AI untuk [message] dan langsung minta jawaban. */
+    fun openAskAi(message: MessageEntity) {
+        localFlagsFlow.update { it.copy(selectedActionMessage = null) }
+        _askAi.value = AskAiState(message = message)
+        runAskAi(message, "answer", null)
+    }
+
+    fun askAiWithMode(mode: String) {
+        val state = _askAi.value ?: return
+        runAskAi(state.message, mode, null)
+    }
+
+    fun askAiCustom(question: String) {
+        val state = _askAi.value ?: return
+        val q = question.trim()
+        if (q.isEmpty()) return
+        runAskAi(state.message, "answer", q)
+    }
+
+    fun retryAskAi() {
+        val state = _askAi.value ?: return
+        runAskAi(state.message, state.mode, state.customQuestion)
+    }
+
+    fun dismissAskAi() {
+        askAiJob?.cancel()
+        _askAi.value = null
+    }
+
+    private fun runAskAi(message: MessageEntity, mode: String, custom: String?) {
+        askAiJob?.cancel()
+        _askAi.value = AskAiState(message = message, mode = mode, customQuestion = custom)
+        // Beberapa pesan terakhir sebelum pesan ini sebagai konteks agar jawaban nyambung.
+        val context = uiState.value.messages
+            .filter { it.createdAt < message.createdAt && it.type == "text" && it.deletedAt == null && it.body.isNotBlank() }
+            .sortedBy { it.createdAt }
+            .takeLast(5)
+            .map { "${it.senderName}: ${it.body.take(400)}" }
+        askAiJob = viewModelScope.launch {
+            aiRepository.ask(message.body.take(3000), mode, custom, context)
+                .onSuccess { res ->
+                    _askAi.update { cur -> cur?.copy(isLoading = false, answer = res.answer, error = null) }
+                }
+                .onFailure { err ->
+                    _askAi.update { cur -> cur?.copy(isLoading = false, answer = null, error = err.message ?: "Tidak dapat menghubungi LN AI.") }
+                }
+        }
+    }
+
+    /** Kirim jawaban AI sebagai pesan biasa ke chat ini, membalas pesan yang ditanyakan. */
+    fun sendAskAiAnswer(text: String) {
+        val state = _askAi.value ?: return
+        val body = text.trim()
+        if (body.isEmpty()) return
+        viewModelScope.launch {
+            chatRepository.sendTextMessage(chatId = chatId, text = body, replyTo = state.message)
+            _askAi.update { it?.copy(sent = true) }
+        }
+    }
 
     val chatId: String = savedStateHandle["chatId"] ?: ""
 

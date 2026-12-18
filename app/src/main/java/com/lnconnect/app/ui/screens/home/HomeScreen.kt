@@ -71,6 +71,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -527,10 +528,39 @@ private fun PremiumHeader(
                     contentDescriptionText = stringResource(R.string.cd_app_logo)
                 )
             }
-            ConnectionStatusPill(socketState = socketState)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LnAiHeaderButton(onClick = onOpenAi)
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(28.dp)
+                        .background(Color.White.copy(alpha = 0.35f))
+                )
+                val profileLabel = stringResource(R.string.nav_profile)
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                        .clickable(onClickLabel = profileLabel) { onOpenProfile() }
+                        .testTag("nav_profile"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    UserAvatar(
+                        name = displayName ?: username ?: profileLabel,
+                        avatarKey = avatarKey,
+                        size = 44.dp,
+                        showOnlineDot = false
+                    )
+                }
+            }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
 
         Text(
             text = greeting,
@@ -586,59 +616,61 @@ private fun PremiumHeader(
             }
         }
         Box(
-            modifier = Modifier.weight(1f).height(56.dp).padding(horizontal = 10.dp),
+            modifier = Modifier.weight(1f).height(40.dp).padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             HeaderCallPill(enabled = callPillEnabled)
         }
+        ConnectionStatusPill(socketState = socketState)
+        }
+    }
+    }
+}
+
+@Composable
+private fun LnAiHeaderButton(onClick: () -> Unit) {
+    Box(modifier = Modifier.padding(top = 6.dp, end = 4.dp)) {
         Surface(
             modifier = Modifier
                 .clip(LNTheme.shapes.pill)
-                .clickable(onClick = onOpenAi)
+                .clickable(onClick = onClick)
                 .testTag("nav_ln_ai"),
             shape = LNTheme.shapes.pill,
-            color = Color.White.copy(alpha = 0.16f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f))
+            color = Color(0xFF0A3D28).copy(alpha = 0.55f),
+            border = BorderStroke(1.5.dp, Color(0xFF4ADE80).copy(alpha = 0.85f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Icon(
-                    imageVector = androidx.compose.material.icons.Icons.Rounded.AddComment,
+                    imageVector = androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(19.dp)
                 )
                 Text(
                     text = "LN AI",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold
                 )
             }
         }
-        val profileLabel = stringResource(R.string.nav_profile)
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.16f))
-                .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape)
-                .clickable(onClickLabel = profileLabel) { onOpenProfile() }
-                .testTag("nav_profile"),
-            contentAlignment = Alignment.Center
+        Surface(
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-9).dp),
+            shape = LNTheme.shapes.pill,
+            color = Color(0xFF86EFAC)
         ) {
-            UserAvatar(
-                name = displayName ?: username ?: profileLabel,
-                avatarKey = avatarKey,
-                size = 48.dp,
-                showOnlineDot = false
+            Text(
+                text = "New",
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF052E1A),
+                fontWeight = FontWeight.Bold
             )
         }
-        }
-    }
     }
 }
 
@@ -678,9 +710,8 @@ private fun ConnectionStatusPill(socketState: SocketState) {
 
     Surface(
         shape = LNTheme.shapes.pill,
-        color = if (colors.isDark) colors.elevated.copy(alpha = 0.88f) else colors.surface,
-        shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
-        border = BorderStroke(1.dp, colors.outline)
+        color = Color.White.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -702,7 +733,7 @@ private fun ConnectionStatusPill(socketState: SocketState) {
                 Text(
                     text = text,
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.textPrimary
+                    color = Color.White
                 )
             }
         }

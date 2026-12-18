@@ -20,3 +20,8 @@
 # WebRTC
 -dontwarn org.webrtc.**
 -keep class org.webrtc.** { *; }
+
+# PdfBox-Android (koreksi dokumen LN AI)
+-dontwarn com.gemalto.jp2.**
+-dontwarn com.tom_roush.pdfbox.**
+-keep class com.tom_roush.pdfbox.** { *; }

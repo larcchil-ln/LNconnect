@@ -26,7 +26,26 @@ data class AiImageRequest(val prompt: String)
 @Serializable
 data class AiImageResponse(@SerialName("image_base64") val imageBase64: String, val mime: String = "image/jpeg")
 
+@Serializable
+data class AiProofreadRequest(val text: String)
+@Serializable
+data class AiProofreadResponse(val corrected: String, val skipped: Boolean = false)
+
+@Serializable
+data class AiAskRequest(
+    val question: String,
+    val mode: String = "answer",
+    val instruction: String? = null,
+    val context: List<String>? = null
+)
+@Serializable
+data class AiAskResponse(val answer: String, val mode: String = "answer")
+
 interface AiApi {
+    @POST("api/ai/ask")
+    suspend fun ask(@Body request: AiAskRequest): Response<AiAskResponse>
+    @POST("api/ai/proofread")
+    suspend fun proofread(@Body request: AiProofreadRequest): Response<AiProofreadResponse>
     @POST("api/ai/image")
     suspend fun generateImage(@Body request: AiImageRequest): Response<AiImageResponse>
     @POST("api/ai/chat")

@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -95,7 +96,8 @@ fun MessageActionSheet(
     onToggleStar: () -> Unit,
     onForward: () -> Unit,
     onDeleteForMe: () -> Unit,
-    onDeleteForEveryone: () -> Unit
+    onDeleteForEveryone: () -> Unit,
+    onAskAi: () -> Unit = {}
 ) {
     val colors = LNTheme.colors
     val spacing = LNTheme.spacing
@@ -153,6 +155,14 @@ fun MessageActionSheet(
                 tint = colors.iconPrimary,
                 onClick = onReply
             )
+            if (message.body.isNotBlank() && message.type == "text" && !message.viewOnce && message.deletedAt == null) {
+                ActionSheetRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    label = "Tanya LN AI",
+                    tint = colors.accent,
+                    onClick = onAskAi
+                )
+            }
             if (message.body.isNotBlank()) {
                 ActionSheetRow(
                     icon = Icons.Rounded.ContentCopy,

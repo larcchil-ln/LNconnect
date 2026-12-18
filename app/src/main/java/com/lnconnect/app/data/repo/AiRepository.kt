@@ -1,12 +1,16 @@
 package com.lnconnect.app.data.repo
 
 import com.lnconnect.app.data.api.AiApi
+import com.lnconnect.app.data.api.AiAskRequest
+import com.lnconnect.app.data.api.AiAskResponse
 import com.lnconnect.app.data.api.AiChatRequest
 import com.lnconnect.app.data.api.AiChatResponse
 import com.lnconnect.app.data.api.AiConversationDto
 import com.lnconnect.app.data.api.AiImageRequest
 import com.lnconnect.app.data.api.AiImageResponse
 import com.lnconnect.app.data.api.AiMessageDto
+import com.lnconnect.app.data.api.AiProofreadRequest
+import com.lnconnect.app.data.api.AiProofreadResponse
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,6 +29,19 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
             }
         } catch (error: Exception) { Result.failure(error) }
 
+    /** Tanya LN AI tentang satu pesan di chat (tanpa menyimpan riwayat). */
+    suspend fun ask(question: String, mode: String, instruction: String?, context: List<String>): Result<AiAskResponse> =
+        try {
+            val response = aiApi.ask(AiAskRequest(question, mode, instruction?.takeIf { it.isNotBlank() }, context.takeIf { it.isNotEmpty() }))
+            val body = response.body()
+            if (response.isSuccessful && body != null) Result.success(body)
+            else {
+                val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+                val message = Regex("\"message\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
+                Result.failure(IOException(message ?: "LN AI gagal merespons (${response.code()})."))
+            }
+        } catch (error: Exception) { Result.failure(error) }
+
     suspend fun generateImage(prompt: String): Result<AiImageResponse> =
         try {
             val response = aiApi.generateImage(AiImageRequest(prompt))
@@ -34,6 +51,18 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
                 val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
                 val message = Regex("\"message\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
                 Result.failure(IOException(message ?: "Gagal membuat gambar (${response.code()})."))
+            }
+        } catch (error: Exception) { Result.failure(error) }
+
+    suspend fun proofread(text: String): Result<AiProofreadResponse> =
+        try {
+            val response = aiApi.proofread(AiProofreadRequest(text))
+            val body = response.body()
+            if (response.isSuccessful && body != null) Result.success(body)
+            else {
+                val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+                val message = Regex("\"message\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
+                Result.failure(ProofreadHttpException(response.code(), message ?: "Koreksi gagal (${response.code()})."))
             }
         } catch (error: Exception) { Result.failure(error) }
 
@@ -51,3 +80,6 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
             else Result.failure(IOException("Gagal memuat percakapan (${response.code()})."))
         } catch (error: Exception) { Result.failure(error) }
 }
+
+/** Error HTTP koreksi dokumen; [code] 429 berarti batas pemakaian tercapai (jangan dicoba ulang). */
+class ProofreadHttpException(val code: Int, message: String) : IOException(message)

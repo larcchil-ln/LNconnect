@@ -1461,7 +1461,21 @@ fun ChatRoomScreen(
             onToggleStar = { viewModel.toggleStarMessage(actionMsg) },
             onForward = { viewModel.openForwardPicker(actionMsg) },
             onDeleteForMe = { viewModel.deleteMessage(actionMsg, forEveryone = false) },
-            onDeleteForEveryone = { viewModel.deleteMessage(actionMsg, forEveryone = true) }
+            onDeleteForEveryone = { viewModel.deleteMessage(actionMsg, forEveryone = true) },
+            onAskAi = { viewModel.openAskAi(actionMsg) }
+        )
+    }
+
+    val askAiState by viewModel.askAi.collectAsStateWithLifecycle()
+    askAiState?.let { ai ->
+        AskAiSheet(
+            state = ai,
+            onDismiss = viewModel::dismissAskAi,
+            onModeSelected = viewModel::askAiWithMode,
+            onCustomQuestion = viewModel::askAiCustom,
+            onRetry = viewModel::retryAskAi,
+            onSend = viewModel::sendAskAiAnswer,
+            onCopied = { scope.launch { snackbarHostState.showSnackbar("Jawaban disalin") } }
         )
     }
 
