@@ -21,7 +21,14 @@ data class AiMessageDto(val id: String, val role: String, val content: String, @
 @Serializable
 data class AiMessagesResponse(val messages: List<AiMessageDto> = emptyList())
 
+@Serializable
+data class AiImageRequest(val prompt: String)
+@Serializable
+data class AiImageResponse(@SerialName("image_base64") val imageBase64: String, val mime: String = "image/jpeg")
+
 interface AiApi {
+    @POST("api/ai/image")
+    suspend fun generateImage(@Body request: AiImageRequest): Response<AiImageResponse>
     @POST("api/ai/chat")
     suspend fun sendMessage(@Body request: AiChatRequest): Response<AiChatResponse>
     @GET("api/ai/conversations")
