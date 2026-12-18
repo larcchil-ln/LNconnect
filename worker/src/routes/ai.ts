@@ -11,6 +11,58 @@ const chatSchema = z.object({
 const aiRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 aiRoutes.use("*", requireAuth);
 
+
+// Model Workers AI. Model baru (GLM, gpt-oss, dll.) membalas format OpenAI (choices[0].message.content),
+// model lama membalas { response }. Kita dukung keduanya.
+const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
+
+function extractAnswer(result: unknown): string {
+  if (typeof result === "string") return result.trim();
+  const r = result as any;
+  let text = "";
+  if (typeof r?.response === "string") text = r.response;
+  else {
+    const choice = r?.choices?.[0];
+    const content = choice?.message?.content ?? choice?.text;
+    if (typeof content === "string") text = content;
+    else if (Array.isArray(content)) {
+      text = content.map((p: any) => (typeof p === "string" ? p : p?.text ?? "")).join("");
+    }
+  }
+  // buang blok "berpikir" jika model mengembalikannya
+  return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
+
+// Buat tabel LN AI otomatis kalau migrasi D1 belum pernah dijalankan (aman dipanggil berulang).
+let aiTablesReady = false;
+async function ensureAiTables(db: D1Database): Promise<void> {
+  if (aiTablesReady) return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS ln_ai_conversations (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL,
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_ln_ai_conversations_user_updated
+      ON ln_ai_conversations(user_id, updated_at DESC)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS ln_ai_messages (
+      id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, user_id TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('user', 'assistant')), content TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (conversation_id) REFERENCES ln_ai_conversations(id) ON DELETE CASCADE)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_ln_ai_messages_conversation_created
+      ON ln_ai_messages(conversation_id, created_at ASC)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_ln_ai_messages_user
+      ON ln_ai_messages(user_id, created_at DESC)`)
+  ]);
+  aiTablesReady = true;
+}
+
+aiRoutes.use("*", async (c, next) => {
+  try { await ensureAiTables(c.env.DB); } catch (e) {
+    console.error("LN AI ensure tables failed:", e instanceof Error ? e.message : "unknown");
+  }
+  await next();
+});
+
 const SYSTEM_PROMPT = `Kamu adalah LN AI, asisten cerdas yang terintegrasi di aplikasi LNConnect.
 Jawab dengan bahasa yang digunakan pengguna; utamakan bahasa Indonesia yang alami, jelas, ramah, dan tidak bertele-tele.
 Kamu dapat membantu pertanyaan umum serta menjelaskan fitur LNConnect. Jangan mengaku dapat mengakses data akun, pesan pribadi, lokasi, atau melakukan tindakan di aplikasi kecuali informasi tersebut benar-benar diberikan melalui konteks.
@@ -53,11 +105,20 @@ aiRoutes.post("/ai/chat", async (c) => {
     { role: "user", content: message }
   ];
 
+  let answer = "";
   try {
-    const result = await c.env.AI.run("@cf/zai-org/glm-4.7-flash", { messages, max_tokens: 900 }) as { response?: string };
-    const answer = typeof result?.response === "string" ? result.response.trim() : "";
-    if (!answer) return c.json({ error: "empty_ai_response", message: "LN AI belum dapat memberikan jawaban. Coba lagi." }, 502);
+    const ai = c.env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
+    const result = await ai.run(AI_MODEL, { messages, max_tokens: 2048 });
+    answer = extractAnswer(result);
+    if (!answer) console.error("LN AI empty answer, raw:", JSON.stringify(result).slice(0, 500));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "unknown";
+    console.error("LN AI inference failed:", detail);
+    return c.json({ error: "ai_unavailable", message: "Layanan LN AI sedang tidak tersedia. Silakan coba lagi.", detail: detail.slice(0, 300) }, 503);
+  }
+  if (!answer) return c.json({ error: "empty_ai_response", message: "LN AI belum dapat memberikan jawaban. Coba lagi." }, 502);
 
+  try {
     const now = Date.now();
     const title = message.length > 64 ? `${message.slice(0, 61)}...` : message;
     const statements = [];
@@ -81,8 +142,10 @@ aiRoutes.post("/ai/chat", async (c) => {
     await c.env.DB.batch(statements);
     return c.json({ conversation_id: conversationId, answer, created_at: now });
   } catch (error) {
-    console.error("LN AI inference failed:", error instanceof Error ? error.message : "unknown");
-    return c.json({ error: "ai_unavailable", message: "Layanan LN AI sedang tidak tersedia. Silakan coba lagi." }, 503);
+    const detail = error instanceof Error ? error.message : "unknown";
+    console.error("LN AI save failed:", detail);
+    // Jawaban AI tetap dikirim ke pengguna walau riwayat gagal disimpan.
+    return c.json({ conversation_id: conversationId, answer, created_at: Date.now() });
   }
 });
 
