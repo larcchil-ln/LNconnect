@@ -22,6 +22,7 @@ on:
       - "gradlew"
       - "build.gradle.kts"
       - "settings.gradle.kts"
+      - "gradle.properties"
 
 permissions:
   contents: read
