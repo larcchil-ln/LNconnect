@@ -2,6 +2,9 @@ name = "lnconnect-api"
 main = "src/index.ts"
 compatibility_date = "2025-02-01"
 
+[ai]
+binding = "AI"
+
 [vars]
 ALLOWED_ORIGINS = "https://lnconnect.app,http://localhost"
 
