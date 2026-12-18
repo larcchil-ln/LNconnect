@@ -5,7 +5,7 @@ import type { AppVariables, Env } from "../types";
 
 const chatSchema = z.object({
   message: z.string().trim().min(1).max(6000),
-  conversation_id: z.string().uuid().optional()
+  conversation_id: z.string().uuid().nullish()
 });
 
 const aiRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -74,7 +74,8 @@ aiRoutes.post("/ai/chat", async (c) => {
   const parsed = chatSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: "validation_error", message: "Pesan tidak valid atau terlalu panjang." }, 400);
 
-  const { message, conversation_id: requestedConversationId } = parsed.data;
+  const message = parsed.data.message;
+  const requestedConversationId: string | undefined = parsed.data.conversation_id ?? undefined;
   const conversationId = requestedConversationId ?? crypto.randomUUID();
 
   if (requestedConversationId) {
