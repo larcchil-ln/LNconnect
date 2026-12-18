@@ -23,6 +23,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.lnconnect.app.ui.components.AnimatedHeaderPhoto
 import com.lnconnect.app.ui.components.HeaderStyle
+import com.lnconnect.app.ui.components.PersonalWallpaper
 import androidx.compose.material.icons.rounded.Wallpaper
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -205,7 +206,7 @@ fun ChatRoomScreen(
     var showAttachSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showWallpaperSheet by rememberSaveable { mutableStateOf(false) }
-    remember { HeaderStyle.load(context) }
+    remember { HeaderStyle.load(context); PersonalWallpaper.load(context) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var showDeleteSelected by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -410,10 +411,14 @@ fun ChatRoomScreen(
     // Cahaya latar diredam agar pesan lebih mudah dibaca
     AuroraBackground(intensity = 0.35f) {
         Box(modifier = Modifier.fillMaxSize()) {
-            chat?.wallpaperKey?.takeIf { it.isNotBlank() }?.let { key ->
+            // Wallpaper pribadi (hanya di HP ini) menimpa wallpaper berdua.
+            val personalWallpaper = PersonalWallpaper.paths[uiState.chatId]
+            val wallpaperModel: Any? = personalWallpaper?.let { java.io.File(it) }
+                ?: chat?.wallpaperKey?.takeIf { it.isNotBlank() }?.let { MediaHelper.buildMediaRequestUrl(it) }
+            wallpaperModel?.let { model ->
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(MediaHelper.buildMediaRequestUrl(key))
+                        .data(model)
                         .crossfade(true)
                         .build(),
                     contentDescription = null,
@@ -452,19 +457,18 @@ fun ChatRoomScreen(
                             }
                         }?.let { list -> { viewModel.shareMessages(list); selected = emptySet() } }
                     ) else Surface(
-                        modifier = Modifier
-                            .statusBarsPadding()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        shape = LNTheme.shapes.card,
+                        // Header selebar layar yang menyatu dengan status bar (gaya aplikasi chat umum),
+                        // tetap memakai kaca, foto header, dan efek animasi khas LNConnect.
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = androidx.compose.ui.graphics.RectangleShape,
                         color = colors.glassBackground,
-                        shadowElevation = if (colors.isDark) 8.dp else 3.dp,
-                        border = BorderStroke(1.dp, glassStrokeBrush())
+                        shadowElevation = if (colors.isDark) 6.dp else 2.dp
                     ) {
                         Box {
                         HeaderStyle.chatPhotos[uiState.chatId]?.let { path ->
                             AnimatedHeaderPhoto(path, HeaderStyle.effect, colors.background.copy(alpha = 0.45f), Modifier.matchParentSize())
                         }
-                        Column {
+                        Column(Modifier.statusBarsPadding()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -563,16 +567,6 @@ fun ChatRoomScreen(
 
                                 if (!isGroup && chat?.peerUserId != null) {
                                     IconButton(
-                                        onClick = { launchPeerCall(false) },
-                                        modifier = Modifier.testTag("chatroom_voice_call_btn")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Call,
-                                            contentDescription = "Panggilan suara",
-                                            tint = colors.iconPrimary
-                                        )
-                                    }
-                                    IconButton(
                                         onClick = { launchPeerCall(true) },
                                         modifier = Modifier.testTag("chatroom_video_call_btn")
                                     ) {
@@ -580,6 +574,16 @@ fun ChatRoomScreen(
                                             imageVector = Icons.Rounded.Videocam,
                                             contentDescription = "Panggilan video",
                                             tint = colors.iconSecondary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { launchPeerCall(false) },
+                                        modifier = Modifier.testTag("chatroom_voice_call_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Call,
+                                            contentDescription = "Panggilan suara",
+                                            tint = colors.iconPrimary
                                         )
                                     }
                                 }

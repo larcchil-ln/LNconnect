@@ -123,6 +123,27 @@ interface ChatDao {
     @Query("UPDATE chats SET lastMessageStatus = :status WHERE lastMessageId IN (:messageIds)")
     suspend fun updateChatLastMessageStatus(messageIds: List<String>, status: String)
 
+    /** Naikkan centang di daftar chat hanya jika status baru lebih tinggi (tidak pernah turun). */
+    @Query(
+        """
+        UPDATE chats SET lastMessageStatus = :status
+        WHERE lastMessageId IN (:messageIds)
+          AND (CASE lastMessageStatus WHEN 'READ' THEN 3 WHEN 'DELIVERED' THEN 2 WHEN 'SENT' THEN 1 ELSE 0 END) < :rank
+        """
+    )
+    suspend fun raiseChatLastMessageStatus(messageIds: List<String>, status: String, rank: Int)
+
+    /** Samakan centang pesan terakhir di daftar chat dengan status pesan sebenarnya di chat room. */
+    @Query(
+        """
+        UPDATE chats SET lastMessageStatus = (SELECT m.status FROM messages m WHERE m.id = chats.lastMessageId)
+        WHERE id = :chatId
+          AND lastMessageId IS NOT NULL
+          AND EXISTS (SELECT 1 FROM messages m WHERE m.id = chats.lastMessageId)
+        """
+    )
+    suspend fun syncChatLastMessageStatus(chatId: String)
+
     @Query("UPDATE messages SET mediaKey = NULL, localMediaPath = NULL, body = '' WHERE id = :messageId")
     suspend fun markViewOnceOpened(messageId: String)
 

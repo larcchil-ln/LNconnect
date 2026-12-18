@@ -128,6 +128,7 @@ fun StatusPane(
     val colors = LNTheme.colors
     val spacing = LNTheme.spacing
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val stickers by viewModel.stickers.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -306,11 +307,16 @@ fun StatusPane(
     }
 
     uiState.pendingMedia?.let { pending ->
-        MediaStatusConfirmSheet(
+        MediaStatusEditor(
             pending = pending,
             isPosting = uiState.isPosting,
+            includedCount = uiState.allGroups.count { !it.isMine },
+            stickers = stickers,
             onDismiss = viewModel::dismissPendingMedia,
-            onPublish = { caption -> viewModel.postPendingMediaStatus(caption) }
+            onPickAnother = {
+                mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            },
+            onPublish = { caption, edited -> viewModel.postPendingMediaStatus(caption, edited) }
         )
     }
 }
@@ -539,96 +545,6 @@ private fun TextStatusComposerSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("publish_text_status_btn")
-            )
-            Spacer(Modifier.height(8.dp))
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MediaStatusConfirmSheet(
-    pending: PendingStatusMedia,
-    isPosting: Boolean,
-    onDismiss: () -> Unit,
-    onPublish: (String) -> Unit
-) {
-    val colors = LNTheme.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var caption by remember { mutableStateOf("") }
-
-    ModalBottomSheet(
-        onDismissRequest = { if (!isPosting) onDismiss() },
-        sheetState = sheetState,
-        containerColor = colors.surface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (pending.isVideo) "Terbitkan Video Status" else "Terbitkan Foto Status",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.textPrimary
-                )
-                IconButton(onClick = onDismiss, enabled = !isPosting) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Tutup", tint = colors.textSecondary)
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .clip(LNTheme.shapes.card)
-                    .background(colors.elevated),
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = pending.uri,
-                    contentDescription = "Pratinjau media status",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (pending.isVideo) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.6f),
-                        shape = LNTheme.shapes.pill
-                    ) {
-                        Text(
-                            text = "VIDEO",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-
-            LNTextField(
-                value = caption,
-                onValueChange = { if (it.length <= 200) caption = it },
-                label = "Keterangan (opsional)",
-                supportingText = "Maksimal 200 karakter"
-            )
-
-            GradientPillButton(
-                text = "Terbitkan Status",
-                onClick = { onPublish(caption) },
-                enabled = !isPosting,
-                morphState = if (isPosting) ButtonMorphState.Loading else ButtonMorphState.Idle,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("publish_media_status_btn")
             )
             Spacer(Modifier.height(8.dp))
         }

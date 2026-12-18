@@ -315,6 +315,7 @@ chatRoutes.get("/chats", async (c) => {
          LEFT JOIN message_receipts mr ON mr.message_id = m.id AND mr.user_id = ?
          WHERE m.chat_id = ?
            AND m.sender_id != ?
+           AND m.type != 'call'
            AND m.deleted_at IS NULL
            AND m.created_at > ?
            AND (m.expires_at IS NULL OR m.expires_at > ?)
@@ -745,6 +746,10 @@ chatRoutes.post("/messages", async (c) => {
       ).bind(messageId, r.user_id)
     );
   }
+  // Pesan baru mengeluarkan chat dari arsip (pengirim & penerima), sama seperti perilaku di aplikasi.
+  stmts.push(
+    c.env.DB.prepare("UPDATE chat_members SET archived = 0 WHERE chat_id = ?").bind(chatId)
+  );
   await c.env.DB.batch(stmts);
 
   const dto = {
@@ -1430,6 +1435,14 @@ chatRoutes.post("/messages/read", async (c) => {
   }
 
   const nowMs = Date.now();
+  // Pesan tanpa baris receipt (mis. log panggilan) sebelumnya tidak pernah ikut ditandai terbaca.
+  await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO message_receipts (message_id, user_id)
+     SELECT m.id, ? FROM messages m
+     WHERE m.chat_id = ? AND m.sender_id != ?`
+  )
+    .bind(userId, chatId, userId)
+    .run();
   const unreadRows = await c.env.DB.prepare(
     `SELECT m.id, m.sender_id
      FROM messages m

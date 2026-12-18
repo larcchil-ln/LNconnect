@@ -22,7 +22,9 @@ import javax.inject.Inject
 
 enum class CallHistoryFilter {
     ALL,
-    MISSED
+    MISSED,
+    VOICE,
+    VIDEO
 }
 
 data class CallsUiState(
@@ -60,12 +62,15 @@ class CallsViewModel @Inject constructor(
         callRepository.observeCalls(),
         localState,
         callManager.callBannerError
-    ) { allCalls, local, bannerErr ->
+    ) { rawCalls, local, bannerErr ->
+        val allCalls = rawCalls.distinctBy { it.id }.sortedByDescending { it.startedAt }
         val filtered = when (local.filter) {
             CallHistoryFilter.ALL -> allCalls
             CallHistoryFilter.MISSED -> allCalls.filter {
                 it.state == "missed" || it.state == "rejected" || it.endReason == "missed"
             }
+            CallHistoryFilter.VOICE -> allCalls.filter { it.kind != "video" }
+            CallHistoryFilter.VIDEO -> allCalls.filter { it.kind == "video" }
         }
         CallsUiState(
             calls = filtered,

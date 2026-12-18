@@ -8,6 +8,8 @@ import com.lnconnect.app.data.api.StatusGroupDto
 import com.lnconnect.app.data.api.StatusItemDto
 import com.lnconnect.app.data.api.StatusViewerDto
 import com.lnconnect.app.data.db.UserEntity
+import com.lnconnect.app.data.media.StickerItem
+import com.lnconnect.app.data.media.StickerStore
 import com.lnconnect.app.data.repo.ApiResult
 import com.lnconnect.app.data.repo.AuthRepository
 import com.lnconnect.app.data.repo.ChatRepository
@@ -63,6 +65,7 @@ class StatusViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val groupStatusRepository: GroupStatusRepository,
     private val chatRepository: ChatRepository,
+    private val stickerStore: StickerStore,
     authRepository: AuthRepository
 ) : ViewModel() {
 
@@ -98,7 +101,14 @@ class StatusViewModel @Inject constructor(
         initialValue = StatusUiState()
     )
 
+    val stickers: StateFlow<List<StickerItem>> = combine(
+        stickerStore.customStickers,
+        stickerStore.builtInStickers
+    ) { custom, builtIn -> custom + builtIn }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     init {
+        viewModelScope.launch { runCatching { stickerStore.ensureInitialized() } }
         viewModelScope.launch {
             val cached = groupStatusRepository.cachedStatuses()
             if (cached.isNotEmpty()) {
@@ -180,11 +190,11 @@ class StatusViewModel @Inject constructor(
         }
     }
 
-    fun postPendingMediaStatus(caption: String) {
+    fun postPendingMediaStatus(caption: String, editedUri: Uri? = null) {
         val pending = internalState.value.pendingMedia ?: return
         viewModelScope.launch {
             internalState.update { it.copy(isPosting = true) }
-            when (val res = groupStatusRepository.postMediaStatus(pending.uri, pending.isVideo, caption)) {
+            when (val res = groupStatusRepository.postMediaStatus(editedUri ?: pending.uri, pending.isVideo, caption)) {
                 is ApiResult.Success -> {
                     internalState.update {
                         it.copy(

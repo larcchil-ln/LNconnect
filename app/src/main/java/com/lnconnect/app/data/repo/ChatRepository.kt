@@ -267,12 +267,21 @@ class ChatRepository @Inject constructor(
 
     suspend fun refreshChats(): ApiResult<Unit> {
         return try {
+            flushPendingPrefs()
             val resp = chatApi.getChats()
             val body = resp.body()
             if (resp.isSuccessful && body != null) {
                 val mapped = body.chats.map { dto ->
                     val existing = chatDao.getChatById(dto.id)
-                    dto.toEntity(existing)
+                    val base = dto.toEntity(existing)
+                    val pending = activePending(dto.id)
+                    val entity = if (pending == null) base else base.copy(
+                        pinned = pending.pinned ?: base.pinned,
+                        archived = pending.archived ?: base.archived,
+                        muted = pending.muted ?: base.muted
+                    )
+                    // Chat yang sedang dibuka sudah pasti terbaca; jangan timpa dengan hitungan server yang telat
+                    if (openChatId == entity.id) entity.copy(unreadCount = 0) else entity
                 }
                 chatDao.upsertChats(mapped)
                 ApiResult.Success(Unit)
@@ -305,6 +314,7 @@ class ChatRepository @Inject constructor(
                 }
                 chatDao.upsertMessages(enriched)
                 purgeHidden()
+                chatDao.syncChatLastMessageStatus(chatId)
 
                 val myId = tokenStore.getTokens()?.userId
                 if (myId != null) {
@@ -700,7 +710,7 @@ class ChatRepository @Inject constructor(
                     chatDao.upsertMessage(synced)
                     purgeHidden()
                     chatDao.removeOutbox(item.clientId)
-                    chatDao.updateChatLastMessageStatus(listOf(synced.id), synced.status)
+                    chatDao.raiseChatLastMessageStatus(listOf(synced.id), synced.status, MessageDeliveryStatus.fromApi(synced.status).rank)
                 } else if (resp.code() in 400..499 && resp.code() != 401 && resp.code() != 429) {
                     chatDao.updateMessageStatus(item.clientId, MessageDeliveryStatus.FAILED.name)
                     chatDao.removeOutbox(item.clientId)
@@ -856,18 +866,22 @@ class ChatRepository @Inject constructor(
         if (targetPinned && chatDao.getPinnedCount() >= 3) {
             return ApiResult.Error("Maksimal 3 chat dapat disematkan.")
         }
+        recordPendingPrefs(chatId, PendingPrefs(pinned = targetPinned))
         chatDao.setPinned(chatId, targetPinned)
-        return updateServerPrefs(chatId, ChatPrefsRequest(pinned = targetPinned))
+        return updateServerPrefs(chatId)
     }
 
     suspend fun toggleArchive(chatId: String, archived: Boolean): ApiResult<Unit> {
+        // Catat dulu sebelum menyentuh database, supaya refresh yang sedang berjalan tidak menimpanya.
+        recordPendingPrefs(chatId, PendingPrefs(archived = archived))
         chatDao.setArchived(chatId, archived)
-        return updateServerPrefs(chatId, ChatPrefsRequest(archived = archived))
+        return updateServerPrefs(chatId)
     }
 
     suspend fun toggleMute(chatId: String, muted: Boolean): ApiResult<Unit> {
+        recordPendingPrefs(chatId, PendingPrefs(muted = muted))
         chatDao.setMuted(chatId, muted)
-        return updateServerPrefs(chatId, ChatPrefsRequest(muted = muted))
+        return updateServerPrefs(chatId)
     }
 
     suspend fun deleteChat(chatId: String): ApiResult<Unit> {
@@ -881,12 +895,76 @@ class ChatRepository @Inject constructor(
         }
     }
 
-    private suspend fun updateServerPrefs(chatId: String, req: ChatPrefsRequest): ApiResult<Unit> {
+    /**
+     * Perubahan arsip/sematkan/bisukan yang belum (atau baru saja) dikonfirmasi server.
+     * Selama masih tercatat di sini, refreshChats() tidak boleh menimpa nilai lokal dengan data server
+     * yang mungkin basi — inilah penyebab chat yang baru dikeluarkan dari arsip balik lagi.
+     */
+    private data class PendingPrefs(
+        val pinned: Boolean? = null,
+        val archived: Boolean? = null,
+        val muted: Boolean? = null,
+        val confirmedAt: Long? = null
+    ) {
+        fun mergedWith(o: PendingPrefs) = PendingPrefs(
+            pinned = o.pinned ?: pinned,
+            archived = o.archived ?: archived,
+            muted = o.muted ?: muted,
+            confirmedAt = null
+        )
+    }
+
+    private val pendingPrefs = HashMap<String, PendingPrefs>()
+    private val pendingLock = Any()
+    private val prefsGraceMs = 20_000L
+
+    private fun recordPendingPrefs(chatId: String, change: PendingPrefs) {
+        synchronized(pendingLock) {
+            pendingPrefs[chatId] = pendingPrefs[chatId]?.mergedWith(change) ?: change
+        }
+    }
+
+    private fun activePending(chatId: String): PendingPrefs? = synchronized(pendingLock) {
+        val p = pendingPrefs[chatId] ?: return null
+        val done = p.confirmedAt
+        if (done != null && System.currentTimeMillis() - done > prefsGraceMs) {
+            pendingPrefs.remove(chatId)
+            null
+        } else p
+    }
+
+    private suspend fun flushPendingPrefs() {
+        val ids = synchronized(pendingLock) {
+            pendingPrefs.filterValues { it.confirmedAt == null }.keys.toList()
+        }
+        ids.forEach { updateServerPrefs(it) }
+    }
+
+    private suspend fun updateServerPrefs(chatId: String): ApiResult<Unit> {
+        val snapshot = synchronized(pendingLock) { pendingPrefs[chatId] }
+            ?: return ApiResult.Success(Unit)
         return try {
-            val resp = chatApi.updatePrefs(chatId, req)
-            if (resp.isSuccessful) ApiResult.Success(Unit)
-            else ApiResult.Error("Gagal menyimpan pengaturan chat (${resp.code()})")
+            val resp = chatApi.updatePrefs(
+                chatId,
+                ChatPrefsRequest(pinned = snapshot.pinned, archived = snapshot.archived, muted = snapshot.muted)
+            )
+            if (resp.isSuccessful) {
+                synchronized(pendingLock) {
+                    // Tahan sebentar: balasan getChats yang sudah terlanjur dikirim bisa saja masih lama.
+                    if (pendingPrefs[chatId] == snapshot) {
+                        pendingPrefs[chatId] = snapshot.copy(confirmedAt = System.currentTimeMillis())
+                    }
+                }
+                ApiResult.Success(Unit)
+            } else {
+                // Ditolak server (mis. batas sematkan): lepas catatan agar tampilan ikut data server.
+                if (resp.code() in 400..499 && resp.code() != 408 && resp.code() != 429) {
+                    synchronized(pendingLock) { if (pendingPrefs[chatId] == snapshot) pendingPrefs.remove(chatId) }
+                }
+                ApiResult.Error("Gagal menyimpan pengaturan chat (${resp.code()})")
+            }
         } catch (_: Exception) {
+            // Offline / server error: catatan dipertahankan dan dicoba lagi di refresh berikutnya.
             ApiResult.Error("Tersimpan lokal (sedang offline).")
         }
     }
@@ -961,6 +1039,7 @@ class ChatRepository @Inject constructor(
         if (existingChat != null) {
             val nextUnread = when {
                 !isFromPeer -> existingChat.unreadCount
+                dto.type == "call" -> existingChat.unreadCount
                 isCurrentlyOpen -> 0
                 else -> existingChat.unreadCount + 1
             }
@@ -991,6 +1070,7 @@ class ChatRepository @Inject constructor(
 
     private suspend fun handleReceiptUpdate(event: WsEvent.ReceiptUpdate) {
         val targetStatus = MessageDeliveryStatus.fromApi(event.status)
+        chatDao.raiseChatLastMessageStatus(event.messageIds, targetStatus.name, targetStatus.rank)
         val idsToAdvance = mutableListOf<String>()
         for (id in event.messageIds) {
             val existing = chatDao.getMessageById(id) ?: continue
@@ -1003,7 +1083,6 @@ class ChatRepository @Inject constructor(
         }
         if (idsToAdvance.isNotEmpty()) {
             chatDao.updateMessagesStatus(idsToAdvance, targetStatus.name)
-            chatDao.updateChatLastMessageStatus(idsToAdvance, targetStatus.name)
         }
     }
 

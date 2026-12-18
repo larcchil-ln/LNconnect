@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import com.lnconnect.app.ui.components.AnimatedHeaderPhoto
 import com.lnconnect.app.ui.components.CropDialog
 import com.lnconnect.app.ui.components.HeaderStyle
+import com.lnconnect.app.ui.components.PersonalWallpaper
 import com.lnconnect.app.ui.theme.LNTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,28 +50,40 @@ fun WallpaperSheet(
     val context = LocalContext.current
     val colors = LNTheme.colors
     val screen = LocalConfiguration.current
-    var forHeader by rememberSaveable { mutableStateOf(false) }
+    // 0 = berdua (semua anggota), 1 = pribadi (hanya HP ini), 2 = header
+    var target by rememberSaveable { mutableStateOf(0) }
     var cropUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         cropUri = uri
     }
-    fun pick(header: Boolean) {
-        forHeader = header
+    fun pick(t: Int) {
+        target = t
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     val headerPhoto = HeaderStyle.chatPhotos[chatId]
+    val personal = PersonalWallpaper.paths[chatId]
+    LaunchedEffect(Unit) { PersonalWallpaper.load(context) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Wallpaper chat", style = MaterialTheme.typography.titleMedium)
-            Text("Terlihat oleh semua anggota chat ini.", style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = { pick(false) }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (hasWallpaper) "Ganti wallpaper" else "Pilih dari galeri")
+            Text("Wallpaper untuk saya", style = MaterialTheme.typography.titleMedium)
+            Text("Hanya terlihat di HP kamu. Menimpa wallpaper berdua.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { pick(1) }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (personal != null) "Ganti wallpaper pribadi" else "Pilih dari galeri")
             }
-            if (hasWallpaper) TextButton(onClick = onRemoveWallpaper) { Text("Hapus wallpaper", color = colors.danger) }
+            if (personal != null) TextButton(onClick = { PersonalWallpaper.remove(context, chatId) }) {
+                Text("Hapus wallpaper pribadi", color = colors.danger)
+            }
+
+            Text("Wallpaper untuk berdua", style = MaterialTheme.typography.titleMedium)
+            Text("Terlihat oleh semua anggota chat ini.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { pick(0) }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (hasWallpaper) "Ganti wallpaper berdua" else "Pilih dari galeri")
+            }
+            if (hasWallpaper) TextButton(onClick = onRemoveWallpaper) { Text("Hapus wallpaper berdua", color = colors.danger) }
 
             Text("Wallpaper header", style = MaterialTheme.typography.titleMedium)
             Text("Hanya di HP kamu.", style = MaterialTheme.typography.bodySmall)
@@ -89,7 +103,7 @@ fun WallpaperSheet(
                     }
                 }
             }
-            OutlinedButton(onClick = { pick(true) }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { pick(2) }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (headerPhoto != null) "Ganti foto header" else "Pilih dari galeri")
             }
             if (headerPhoto != null) TextButton(onClick = { HeaderStyle.removeChatPhoto(context, chatId) }) {
@@ -101,13 +115,16 @@ fun WallpaperSheet(
     cropUri?.let { source ->
         CropDialog(
             uri = source,
-            aspect = if (forHeader) 5.2f else screen.screenWidthDp.toFloat() / screen.screenHeightDp,
+            aspect = if (target == 2) 5.2f else screen.screenWidthDp.toFloat() / screen.screenHeightDp,
             allowDim = true,
             onDismiss = { cropUri = null }
         ) { result ->
             cropUri = null
-            if (!forHeader) onSetWallpaper(result)
-            else if (!HeaderStyle.setChatPhoto(context, chatId, result)) onMessage("Foto gagal dimuat")
+            when (target) {
+                0 -> onSetWallpaper(result)
+                1 -> if (!PersonalWallpaper.set(context, chatId, result)) onMessage("Foto gagal dimuat")
+                else -> if (!HeaderStyle.setChatPhoto(context, chatId, result)) onMessage("Foto gagal dimuat")
+            }
         }
     }
 }

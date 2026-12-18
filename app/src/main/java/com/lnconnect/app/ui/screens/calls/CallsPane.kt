@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -176,42 +178,40 @@ fun CallsPane(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = uiState.filter == CallHistoryFilter.ALL,
-                    onClick = { viewModel.setFilter(CallHistoryFilter.ALL) },
-                    label = { Text("Semua") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.primaryStart,
-                        selectedLabelColor = Color.White,
-                        containerColor = colors.surface,
-                        labelColor = colors.textSecondary
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = uiState.filter == CallHistoryFilter.ALL,
-                        borderColor = colors.outline,
-                        selectedBorderColor = colors.primaryStart
-                    )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val chips = listOf(
+                    CallHistoryFilter.ALL to "Semua",
+                    CallHistoryFilter.MISSED to "Tak Terjawab",
+                    CallHistoryFilter.VOICE to "Suara",
+                    CallHistoryFilter.VIDEO to "Video"
                 )
-                FilterChip(
-                    selected = uiState.filter == CallHistoryFilter.MISSED,
-                    onClick = { viewModel.setFilter(CallHistoryFilter.MISSED) },
-                    label = { Text("Tak Terjawab") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.danger,
-                        selectedLabelColor = Color.White,
-                        containerColor = colors.surface,
-                        labelColor = colors.textSecondary
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = uiState.filter == CallHistoryFilter.MISSED,
-                        borderColor = colors.outline,
-                        selectedBorderColor = colors.danger
+                chips.forEach { (filter, label) ->
+                    val accent = if (filter == CallHistoryFilter.MISSED) colors.danger else colors.primaryStart
+                    FilterChip(
+                        selected = uiState.filter == filter,
+                        onClick = { viewModel.setFilter(filter) },
+                        label = { Text(label, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accent,
+                            selectedLabelColor = Color.White,
+                            containerColor = colors.surface,
+                            labelColor = colors.textSecondary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = uiState.filter == filter,
+                            borderColor = colors.outline,
+                            selectedBorderColor = accent
+                        )
                     )
-                )
+                }
             }
+            Spacer(Modifier.width(8.dp))
 
             OutlinedButton(
                 onClick = { viewModel.openNewCallSheet(true) },
@@ -278,10 +278,11 @@ fun CallsPane(
                                     )
                                 }
                                 Text(
-                                    text = if (uiState.filter == CallHistoryFilter.MISSED) {
-                                        "Tidak ada panggilan tak terjawab"
-                                    } else {
-                                        "Belum ada riwayat panggilan"
+                                    text = when (uiState.filter) {
+                                        CallHistoryFilter.MISSED -> "Tidak ada panggilan tak terjawab"
+                                        CallHistoryFilter.VOICE -> "Belum ada panggilan suara"
+                                        CallHistoryFilter.VIDEO -> "Belum ada panggilan video"
+                                        else -> "Belum ada riwayat panggilan"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = colors.textPrimary
@@ -296,21 +297,33 @@ fun CallsPane(
                         }
                     }
                 } else {
-                    items(uiState.calls, key = { it.id }) { call ->
-                        Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = AppMotion.standardSpring())) {
-                            CallHistoryRow(
-                                call = call,
-                                onVoiceCall = {
-                                    launchWithPermissions(isVideo = false) {
-                                        viewModel.startCallFromHistory(call, isVideo = false)
-                                    }
-                                },
-                                onVideoCall = {
-                                    launchWithPermissions(isVideo = true) {
-                                        viewModel.startCallFromHistory(call, isVideo = true)
-                                    }
-                                }
+                    val grouped = uiState.calls.groupBy { TimeFormatters.formatDateSeparator(it.startedAt) }
+                    grouped.forEach { (dayLabel, dayCalls) ->
+                        item(key = "hdr_$dayLabel") {
+                            Text(
+                                text = dayLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.textSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 4.dp, top = 6.dp)
                             )
+                        }
+                        items(dayCalls, key = { it.id }) { call ->
+                            Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = AppMotion.standardSpring())) {
+                                CallHistoryRow(
+                                    call = call,
+                                    onVoiceCall = {
+                                        launchWithPermissions(isVideo = false) {
+                                            viewModel.startCallFromHistory(call, isVideo = false)
+                                        }
+                                    },
+                                    onVideoCall = {
+                                        launchWithPermissions(isVideo = true) {
+                                            viewModel.startCallFromHistory(call, isVideo = true)
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -350,6 +363,9 @@ private fun CallHistoryRow(
         else -> Icons.AutoMirrored.Rounded.CallMade to colors.iconSecondary
     }
 
+    val isVideo = call.kind == "video"
+    val kindLabel = if (isVideo) "Video" else "Suara"
+
     val durationText = if (call.answeredAt != null && call.endedAt != null && call.endedAt > call.answeredAt) {
         val sec = (call.endedAt - call.answeredAt) / 1000L
         val m = sec / 60L
@@ -360,7 +376,7 @@ private fun CallHistoryRow(
     } else if (isMissed) {
         if (call.isIncoming) "Tak terjawab" else "Tidak diangkat"
     } else {
-        if (call.kind == "video") "Video" else "Suara"
+        "Selesai"
     }
 
     Surface(
@@ -405,7 +421,7 @@ private fun CallHistoryRow(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "${TimeFormatters.formatChatListTime(call.startedAt)} ${TimeFormatters.formatBubbleTime(call.startedAt)} • $durationText",
+                        text = "$kindLabel • ${TimeFormatters.formatBubbleTime(call.startedAt)} • $durationText",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textSecondary,
                         maxLines = 1,
