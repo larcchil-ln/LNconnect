@@ -16,7 +16,11 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
             val response = aiApi.sendMessage(AiChatRequest(message, conversationId))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body)
-            else Result.failure(IOException("LN AI gagal merespons (${response.code()})."))
+            else {
+                val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+                val detail = Regex("\"detail\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
+                Result.failure(IOException("LN AI gagal merespons (${response.code()})." + (detail?.let { " $it" } ?: "")))
+            }
         } catch (error: Exception) { Result.failure(error) }
 
     suspend fun getConversations(): Result<List<AiConversationDto>> =
