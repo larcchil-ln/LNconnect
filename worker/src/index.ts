@@ -8,6 +8,7 @@ import { groupRoutes } from "./routes/groups";
 import { statusRoutes } from "./routes/status";
 import { callRoutes } from "./routes/calls";
 import { pushRoutes } from "./routes/push";
+import { aiRoutes } from "./routes/ai";
 import { verifyJwt } from "./lib/crypto";
 import { cleanupExpiredContent, flushDueScheduledMessages } from "./lib/scheduledHelper";
 import { UserHub } from "./durable/UserHub";
@@ -95,6 +96,7 @@ app.route("/api", groupRoutes);
 app.route("/api", statusRoutes);
 app.route("/api", callRoutes);
 app.route("/api", pushRoutes);
+app.route("/api", aiRoutes);
 
 app.notFound((c) => c.json({ error: "not_found", message: "Endpoint tidak ditemukan." }, 404));
 
