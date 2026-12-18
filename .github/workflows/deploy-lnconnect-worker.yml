@@ -20,6 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - name: Block deployment from feature branches
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Production deployment is allowed only from main after review and merge."
+          exit 1
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
