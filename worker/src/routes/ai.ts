@@ -39,9 +39,17 @@ aiRoutes.post("/ai/chat", async (c) => {
       ).bind(conversationId, userId).all<{ role: "user" | "assistant"; content: string }>()
     : { results: [] as { role: "user" | "assistant"; content: string }[] };
 
-  const messages = [
+  type AiChatMessage =
+    | { role: "system"; content: string }
+    | { role: "user"; content: string }
+    | { role: "assistant"; content: string };
+
+  const messages: AiChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
-    ...(history.results ?? []).reverse().map((item) => ({ role: item.role, content: item.content })),
+    ...(history.results ?? []).reverse().map((item): AiChatMessage => ({
+      role: item.role,
+      content: item.content
+    })),
     { role: "user", content: message }
   ];
 
