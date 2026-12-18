@@ -56,6 +56,8 @@ jobs:
           cache: gradle
       - name: Install Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android SDK 36.1
         run: yes | sdkmanager "platforms;android-36.1" > /dev/null || true
       - name: Build debug APK
