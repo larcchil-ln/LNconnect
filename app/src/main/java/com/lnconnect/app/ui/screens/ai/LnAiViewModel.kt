@@ -2,11 +2,17 @@ package com.lnconnect.app.ui.screens.ai
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lnconnect.app.data.api.AiCardDto
 import com.lnconnect.app.data.api.AiConversationDto
+import com.lnconnect.app.data.api.AiMessageDto
+import com.lnconnect.app.data.api.AiReplyDto
+import com.lnconnect.app.data.repo.AiStreamEvent
+import com.lnconnect.app.data.repo.AiStreamException
+import kotlinx.coroutines.CancellationException
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.PdfTools
 import com.lnconnect.app.data.repo.ProofreadHttpException
@@ -30,11 +36,41 @@ import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 
+/** Satu langkah kerja LN AI yang tampil seperti di Claude (mis. "Mencari cuaca di Batu"). */
+data class LnAiStep(val id: String, val label: String, val detail: String? = null, val done: Boolean = false)
+
+/** Pesan yang dibalas: [role] "user" atau "assistant", [text] potongan isi pesan. */
+data class LnAiQuote(val role: String, val text: String)
+
+private val streamWidgetFence = Regex("```ln-widget[\\s\\S]*?(```|\\z)", RegexOption.IGNORE_CASE)
+
+/** Teks yang aman ditampilkan saat jawaban masih mengalir: kode animasi diganti penanda agar tidak muncul mentah. */
+fun lnAiStreamingDisplay(text: String): String =
+    text.replace(streamWidgetFence, "\n\n🎬 _Menyiapkan animasi interaktif..._\n\n").trim()
+
+private fun AiMessageDto.toUiMessage(): LnAiMessage {
+    if (role == "user" && content.startsWith("↪ ")) {
+        val nl = content.indexOf('\n')
+        if (nl > 0) {
+            val head = content.substring(2, nl)
+            val who = head.substringBefore(": ", "")
+            val text = head.substringAfter(": ", head)
+            return LnAiMessage(role, content.substring(nl + 1), time = createdAt,
+                quote = LnAiQuote(if (who == "LN AI") "assistant" else "user", text))
+        }
+    }
+    return LnAiMessage(role, content, time = createdAt)
+}
+
 data class LnAiMessage(
     val role: String,
     val content: String,
     val imagePath: String? = null,
     val time: Long = System.currentTimeMillis(),
+    /** Pesan yang dibalas (tampil sebagai kutipan di atas gelembung). */
+    val quote: LnAiQuote? = null,
+    /** Langkah kerja (mis. pencarian data) yang dilakukan sebelum menjawab; hanya untuk balasan baru. */
+    val steps: List<LnAiStep> = emptyList(),
     /** Nama file asal & teks hasil koreksi (jika pesan ini hasil koreksi dokumen). */
     val docName: String? = null,
     val docText: String? = null,
@@ -62,7 +98,15 @@ data class LnAiUiState(
     val historyLoading: Boolean = false,
     /** PDF yang sedang dipelajari (mode belajar): nama file dan jumlah halaman. */
     val studyDocName: String? = null,
-    val studyDocPages: Int = 0
+    val studyDocPages: Int = 0,
+    /** Langkah kerja yang sedang berjalan (pencarian data, dsb.) selama menunggu jawaban. */
+    val steps: List<LnAiStep> = emptyList(),
+    /** Jawaban yang sedang mengalir (belum final). */
+    val streamingText: String = "",
+    /** Kartu cuaca/berita yang sudah tiba sebelum jawaban selesai. */
+    val streamingCards: List<AiCardDto> = emptyList(),
+    /** Pesan yang akan dibalas pada pengiriman berikutnya. */
+    val replyTarget: LnAiQuote? = null
 )
 
 @HiltViewModel
@@ -113,12 +157,15 @@ class LnAiViewModel @Inject constructor(
         val withoutImage = imageUri == null
         val studyName = current.studyDocName.takeIf { studyText != null }
         val shownMessage = if (studyName != null) "📄 $studyName\n$message" else message
+        val quote = current.replyTarget
+        deltaBuffer.setLength(0)
         _uiState.value = current.copy(
-            messages = if (withoutImage) current.messages + LnAiMessage("user", shownMessage) else current.messages,
+            messages = if (withoutImage) current.messages + LnAiMessage("user", shownMessage, quote = quote) else current.messages,
             conversationId = conversationId,
             isSending = true,
             error = null,
-            progress = if (withoutImage) null else "Menyiapkan gambar..."
+            progress = if (withoutImage) null else "Menyiapkan gambar...",
+            steps = emptyList(), streamingText = "", streamingCards = emptyList(), replyTarget = null
         )
         sendJob = viewModelScope.launch {
             var imageBase64: String? = null
@@ -134,38 +181,121 @@ class LnAiViewModel @Inject constructor(
                 }
                 imageBase64 = prepared.second
                 _uiState.update { st ->
-                    st.copy(messages = st.messages + LnAiMessage("user", message, imagePath = prepared.first), progress = null)
+                    st.copy(messages = st.messages + LnAiMessage("user", message, imagePath = prepared.first, quote = quote), progress = null)
                 }
             }
             val docContext = studyName?.let {
                 studyText?.let { full -> withContext(Dispatchers.Default) { PdfTools.selectRelevant(full, message) } }
             }
-            val result = repository.sendMessage(
-                message, conversationId, imageBase64, imageBase64?.let { "image/jpeg" },
-                docName = studyName?.takeIf { docContext != null }, docContext = docContext
-            )
+            val docNameSent = studyName?.takeIf { docContext != null }
+            val imageMime = imageBase64?.let { "image/jpeg" }
+            val replyDto = quote?.let { AiReplyDto(it.role, it.text) }
+
+            // Jalur utama: streaming (langkah status + jawaban mengalir, tanpa timeout karena koneksi terus hidup).
+            var received = false
+            var streamError: Exception? = null
+            try {
+                repository.streamMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto)
+                    .collect { event -> received = true; handleStreamEvent(event) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                streamError = e
+            }
             ensureActive() // dibatalkan lewat tombol Stop -> jangan tampilkan apa pun
-            result
-                .onSuccess { response ->
-                    _uiState.value = _uiState.value.copy(
-                        messages = _uiState.value.messages + LnAiMessage("assistant", response.answer, cards = response.cards),
-                        conversationId = response.conversationId,
-                        isSending = false,
-                        error = null
-                    )
-                    if (_uiState.value.autoSpeak) speakText(LnAiRich.plainText(response.answer), _uiState.value.messages.lastIndex)
-                }
-                .onFailure { error ->
-                    _uiState.value = _uiState.value.copy(isSending = false, error = error.message ?: "Tidak dapat menghubungi LN AI.")
-                }
+            val failure = streamError ?: return@launch
+            val canFallback = !received && (failure !is AiStreamException || failure.fallbackOk)
+            if (canFallback) {
+                // Cadangan: server lama / koneksi streaming gagal sebelum ada data -> coba cara biasa sekali.
+                _uiState.update { it.copy(steps = listOf(LnAiStep("retry", "Koneksi lambat, mencoba lagi...", null, false))) }
+                repository.sendMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto)
+                    .also { ensureActive() }
+                    .onSuccess { response -> finishAnswer(response.answer, response.conversationId, response.cards) }
+                    .onFailure { error -> failSending(error.message) }
+            } else {
+                failSending(failure.message)
+            }
         }
     }
+
+    private fun handleStreamEvent(event: AiStreamEvent) {
+        when (event) {
+            is AiStreamEvent.Step -> { flushDelta(); _uiState.update { st ->
+                val list = st.steps.toMutableList()
+                val step = LnAiStep(event.id, event.label, event.detail, event.done)
+                val i = list.indexOfFirst { it.id == event.id }
+                if (i >= 0) list[i] = step else list.add(step)
+                st.copy(steps = list)
+            } }
+            is AiStreamEvent.Cards -> { flushDelta(); _uiState.update { it.copy(streamingCards = it.streamingCards + event.cards) } }
+            is AiStreamEvent.Delta -> {
+                // Gabungkan potongan kecil agar tampilan tidak dihitung ulang puluhan kali per detik.
+                deltaBuffer.append(event.text)
+                if (SystemClock.uptimeMillis() - lastDeltaFlush >= 60L) flushDelta()
+            }
+            is AiStreamEvent.Done -> finishAnswer(event.answer, event.conversationId.ifBlank { null }, null)
+        }
+    }
+
+    private val deltaBuffer = StringBuilder()
+    private var lastDeltaFlush = 0L
+
+    private fun flushDelta() {
+        if (deltaBuffer.isEmpty()) return
+        val chunk = deltaBuffer.toString()
+        deltaBuffer.setLength(0)
+        lastDeltaFlush = SystemClock.uptimeMillis()
+        _uiState.update { it.copy(streamingText = it.streamingText + chunk) }
+    }
+
+    /** Pasang jawaban final menggantikan teks yang sedang mengalir. [cards] null = pakai kartu yang sudah tiba lewat stream. */
+    private fun finishAnswer(answer: String, conversationId: String?, cards: List<AiCardDto>?) {
+        deltaBuffer.setLength(0)
+        _uiState.update { st ->
+            val doneSteps = st.steps.filter { it.id != "retry" }.map { it.copy(done = true) }
+            // Ringkasan langkah hanya berguna bila ada pencarian data; selain itu disembunyikan agar tidak ramai.
+            val shownSteps = if (doneSteps.any { it.id == "search" }) doneSteps else emptyList()
+            st.copy(
+                messages = st.messages + LnAiMessage("assistant", answer, cards = cards ?: st.streamingCards, steps = shownSteps),
+                conversationId = conversationId ?: st.conversationId,
+                isSending = false, error = null, progress = null,
+                steps = emptyList(), streamingText = "", streamingCards = emptyList()
+            )
+        }
+        if (_uiState.value.autoSpeak) speakText(LnAiRich.plainText(answer), _uiState.value.messages.lastIndex)
+    }
+
+    private fun failSending(message: String?) {
+        _uiState.update {
+            it.copy(
+                isSending = false, progress = null, steps = emptyList(), streamingText = "", streamingCards = emptyList(),
+                error = message ?: "Tidak dapat menghubungi LN AI."
+            )
+        }
+    }
+
+    // ---------- Balas pesan tertentu ----------
+    fun setReplyTarget(index: Int) {
+        val message = _uiState.value.messages.getOrNull(index) ?: return
+        val text = LnAiRich.plainText(message.content).trim().ifBlank { if (message.imagePath != null) "🖼️ Gambar" else return }
+        _uiState.update { it.copy(replyTarget = LnAiQuote(message.role, text.take(600))) }
+    }
+
+    fun clearReply() { _uiState.update { it.copy(replyTarget = null) } }
 
     /** Hentikan permintaan yang sedang berjalan (tombol Stop). Pesan yang sudah dikirim tetap tampil. */
     fun stopGenerating() {
         sendJob?.cancel()
         sendJob = null
-        _uiState.update { it.copy(isSending = false, isGeneratingImage = false, progress = null, notice = "Dihentikan") }
+        flushDelta()
+        _uiState.update { st ->
+            val partial = lnAiStreamingDisplay(st.streamingText)
+            st.copy(
+                messages = if (partial.isNotEmpty()) st.messages + LnAiMessage("assistant", partial, cards = st.streamingCards) else st.messages,
+                isSending = false, isGeneratingImage = false, progress = null, notice = "Dihentikan",
+                steps = emptyList(), streamingText = "", streamingCards = emptyList()
+            )
+        }
     }
 
     // ---------- Riwayat & sesi ----------
@@ -176,7 +306,8 @@ class LnAiViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 messages = emptyList(), conversationId = id, isRestoring = true, isSending = false,
-                progress = null, error = null, speakingIndex = -1, studyDocName = null, studyDocPages = 0
+                progress = null, error = null, speakingIndex = -1, studyDocName = null, studyDocPages = 0,
+                steps = emptyList(), streamingText = "", streamingCards = emptyList(), replyTarget = null
             )
         }
         prefs.edit().putString(KEY_LAST_CONVERSATION, id).apply()
@@ -187,7 +318,7 @@ class LnAiViewModel @Inject constructor(
                         if (st.conversationId != id) st
                         else st.copy(
                             isRestoring = false,
-                            messages = list.map { LnAiMessage(it.role, it.content, time = it.createdAt) }
+                            messages = list.map { it.toUiMessage() }
                         )
                     }
                 }

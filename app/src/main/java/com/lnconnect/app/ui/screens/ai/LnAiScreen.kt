@@ -10,7 +10,25 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -103,6 +121,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -195,6 +214,13 @@ fun LnAiScreen(
     LaunchedEffect(state.messages.size, state.isSending, state.error) {
         val total = listState.layoutInfo.totalItemsCount
         if (total > 0) listState.animateScrollToItem(total - 1)
+    }
+    // Ikuti jawaban yang sedang mengalir selama pengguna masih berada di dasar percakapan.
+    LaunchedEffect(state.streamingText.length / 30, state.steps.size, state.streamingCards.size) {
+        if (!state.isSending) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()
+        if (last != null && last.index >= info.totalItemsCount - 1) listState.scrollBy(100_000f)
     }
     LaunchedEffect(state.notice) {
         state.notice?.let {
@@ -367,11 +393,17 @@ fun LnAiScreen(
                 }
                 itemsIndexed(state.messages) { index, message ->
                     val isUser = message.role == "user"
+                    // Animasi interaktif (WebView) memakai geser horizontal sendiri; balas lewat tombol saja untuk pesan itu.
+                    SwipeToReply(enabled = !message.content.contains("ln-widget"), onReply = { viewModel.setReplyTarget(index) }) {
                     if (isUser) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             Column(Modifier.fillMaxWidth(0.88f), horizontalAlignment = Alignment.End) {
                                 Surface(color = colors.primaryStart, shape = RoundedCornerShape(22.dp)) {
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                        message.quote?.let { quote ->
+                                            LnAiQuoteBlock(quote, onDark = true)
+                                            Spacer(Modifier.height(8.dp))
+                                        }
                                         message.imagePath?.let { path ->
                                             AsyncImage(
                                                 model = File(path),
@@ -418,6 +450,10 @@ fun LnAiScreen(
                                     )
                                 }
                                 Spacer(Modifier.height(10.dp))
+                                if (message.steps.isNotEmpty()) {
+                                    LnAiStepsSummary(message.steps)
+                                    Spacer(Modifier.height(10.dp))
+                                }
                                 LnAiRichContent(message.content)
                                 if (message.cards.isNotEmpty()) {
                                     Spacer(Modifier.height(10.dp))
@@ -494,18 +530,26 @@ fun LnAiScreen(
                                         IconButton(onClick = { viewModel.saveVoice(index) }, modifier = Modifier.size(34.dp)) {
                                             Icon(Icons.Rounded.Download, contentDescription = "Simpan suara", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                                         }
+                                        IconButton(onClick = { viewModel.setReplyTarget(index) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = "Balas", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    }
                 }
                 if (state.isSending) {
                     item {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            AiAvatar()
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primaryStart)
-                            Text(state.progress ?: if (state.isGeneratingImage) "LN AI sedang membuat gambar..." else "LN AI sedang berpikir...", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        if (state.steps.isNotEmpty() || state.streamingText.isNotEmpty() || state.streamingCards.isNotEmpty()) {
+                            LnAiLiveBlock(state)
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                AiAvatar()
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.primaryStart)
+                                Text(state.progress ?: if (state.isGeneratingImage) "LN AI sedang membuat gambar..." else "LN AI sedang berpikir...", color = colors.textSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
@@ -566,6 +610,9 @@ fun LnAiScreen(
                                     Icon(Icons.Rounded.Close, contentDescription = "Lepas PDF", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
                                 }
                             }
+                        }
+                        state.replyTarget?.let { target ->
+                            LnAiReplyPreview(target, onClose = { viewModel.clearReply() })
                         }
                         TextField(
                             value = prompt,
@@ -876,6 +923,205 @@ private fun AiAvatar(size: Dp = 44.dp) {
     ) {
         Box(Modifier.requiredSize(size * 1.77f).offset(y = -(size * 0.16f))) {
             LnAiMascot(size = size * 1.77f, animated = false, showOrbit = false)
+        }
+    }
+}
+
+
+// ---------- Balas pesan (swipe / tombol) ----------
+
+/** Geser gelembung ke kanan untuk membalas, seperti di WhatsApp. */
+@Composable
+private fun SwipeToReply(enabled: Boolean, onReply: () -> Unit, content: @Composable () -> Unit) {
+    if (!enabled) { content(); return }
+    val colors = LNTheme.colors
+    val density = LocalDensity.current
+    val trigger = with(density) { 64.dp.toPx() }
+    val offsetX = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    var fired by remember { mutableStateOf(false) }
+    Box(
+        Modifier.fillMaxWidth().pointerInput(Unit) {
+            detectHorizontalDragGestures(
+                onDragStart = { fired = false },
+                onDragEnd = { scope.launch { offsetX.animateTo(0f) } },
+                onDragCancel = { scope.launch { offsetX.animateTo(0f) } },
+                onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    val next = (offsetX.value + amount * 0.6f).coerceIn(0f, trigger * 1.25f)
+                    scope.launch { offsetX.snapTo(next) }
+                    if (!fired && next >= trigger) {
+                        fired = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onReply()
+                    }
+                }
+            )
+        }
+    ) {
+        val progress = (offsetX.value / trigger).coerceIn(0f, 1f)
+        Box(
+            Modifier.align(Alignment.CenterStart).padding(start = 6.dp).size(34.dp)
+                .graphicsLayer { alpha = progress; scaleX = 0.6f + 0.4f * progress; scaleY = 0.6f + 0.4f * progress }
+                .clip(CircleShape).background(colors.primaryStart.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Box(Modifier.offset { IntOffset(offsetX.value.roundToInt(), 0) }) { content() }
+    }
+}
+
+/** Kutipan pesan yang dibalas, di dalam gelembung. */
+@Composable
+private fun LnAiQuoteBlock(quote: LnAiQuote, onDark: Boolean) {
+    val colors = LNTheme.colors
+    val bar = if (onDark) Color.White.copy(alpha = 0.85f) else colors.primaryStart
+    val bg = if (onDark) Color.White.copy(alpha = 0.16f) else colors.primaryStart.copy(alpha = 0.10f)
+    val textColor = if (onDark) Color.White.copy(alpha = 0.92f) else colors.textSecondary
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bg).height(IntrinsicSize.Min)) {
+        Box(Modifier.width(4.dp).fillMaxHeight().background(bar))
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(
+                if (quote.role == "assistant") "LN AI" else "Kamu",
+                color = bar, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium
+            )
+            Text(
+                quote.text, color = textColor, style = MaterialTheme.typography.bodySmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Pratinjau pesan yang akan dibalas, tampil di atas kolom input. */
+@Composable
+private fun LnAiReplyPreview(quote: LnAiQuote, onClose: () -> Unit) {
+    val colors = LNTheme.colors
+    Row(
+        Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp)
+            .clip(RoundedCornerShape(14.dp)).background(colors.primaryStart.copy(alpha = 0.10f))
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.width(4.dp).fillMaxHeight().background(colors.primaryStart))
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(
+                if (quote.role == "assistant") "Membalas LN AI" else "Membalas pesanmu",
+                color = colors.primaryStart, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium
+            )
+            Text(
+                quote.text, color = colors.textSecondary, style = MaterialTheme.typography.bodySmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Rounded.Close, contentDescription = "Batalkan balasan", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+// ---------- Panel proses LN AI (langkah kerja + jawaban yang mengalir) ----------
+
+/** Gelembung sementara selama LN AI bekerja: langkah, kartu data yang sudah tiba, dan teks jawaban yang sedang ditulis. */
+@Composable
+private fun LnAiLiveBlock(state: LnAiUiState) {
+    val colors = LNTheme.colors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.surface,
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 3.dp
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp).animateContentSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AiAvatar(size = 30.dp)
+                Text(
+                    "LN AI",
+                    Modifier.padding(start = 8.dp).weight(1f),
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (state.steps.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.steps.forEach { LnAiStepRow(it) }
+                }
+            }
+            state.streamingCards.forEach { card ->
+                Spacer(Modifier.height(10.dp))
+                LnAiCard(card)
+            }
+            if (state.streamingText.isNotBlank()) {
+                Spacer(Modifier.height(10.dp))
+                LnAiRichContent(lnAiStreamingDisplay(state.streamingText))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LnAiStepRow(step: LnAiStep) {
+    val colors = LNTheme.colors
+    Row(verticalAlignment = Alignment.Top) {
+        Box(Modifier.padding(top = 2.dp).size(18.dp), contentAlignment = Alignment.Center) {
+            if (step.done) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+            } else {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.primaryStart)
+            }
+        }
+        Column(Modifier.padding(start = 10.dp)) {
+            Text(
+                step.label,
+                color = if (step.done) colors.textSecondary else colors.textPrimary,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            step.detail?.takeIf { it.isNotBlank() }?.let {
+                Text("via $it", color = colors.textSecondary, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+/** Ringkasan langkah yang sudah selesai di atas jawaban; ketuk untuk melihat rinciannya. */
+@Composable
+private fun LnAiStepsSummary(steps: List<LnAiStep>) {
+    val colors = LNTheme.colors
+    var open by remember { mutableStateOf(false) }
+    val headline = steps.firstOrNull { it.id == "search" }?.label ?: "Selesai"
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(colors.primaryStart.copy(alpha = 0.08f))
+            .clickable { open = !open }
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .animateContentSize()
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(16.dp))
+            Text(
+                "  $headline",
+                Modifier.weight(1f),
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (open) "Sembunyikan langkah" else "Lihat langkah",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        if (open) {
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                steps.forEach { LnAiStepRow(it.copy(done = true)) }
+            }
         }
     }
 }

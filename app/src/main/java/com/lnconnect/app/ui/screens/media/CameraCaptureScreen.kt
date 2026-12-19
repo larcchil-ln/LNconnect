@@ -217,7 +217,7 @@ private fun applyEffectToJpeg(file: File, effect: CameraEffect): Boolean = runCa
     true
 }.getOrDefault(false)
 
-private data class GalleryItem(val uri: Uri, val isVideo: Boolean)
+private data class CameraGalleryItem(val uri: Uri, val isVideo: Boolean)
 
 private fun galleryPermissions(): Array<String> = when {
     Build.VERSION.SDK_INT >= 34 -> arrayOf(
@@ -243,7 +243,7 @@ private fun hasGalleryPermission(context: Context): Boolean {
     }
 }
 
-private fun loadRecentGallery(context: Context, limit: Int = 30): List<GalleryItem> = runCatching {
+private fun loadRecentGallery(context: Context, limit: Int = 30): List<CameraGalleryItem> = runCatching {
     val collection = MediaStore.Files.getContentUri("external")
     val idCol = MediaStore.Files.FileColumns._ID
     val typeCol = MediaStore.Files.FileColumns.MEDIA_TYPE
@@ -263,7 +263,7 @@ private fun loadRecentGallery(context: Context, limit: Int = 30): List<GalleryIt
         putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
         putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
     }
-    val out = mutableListOf<GalleryItem>()
+    val out = mutableListOf<CameraGalleryItem>()
     context.contentResolver.query(collection, arrayOf(idCol, typeCol), args, null)?.use { c ->
         val iId = c.getColumnIndexOrThrow(idCol)
         val iType = c.getColumnIndexOrThrow(typeCol)
@@ -274,7 +274,7 @@ private fun loadRecentGallery(context: Context, limit: Int = 30): List<GalleryIt
             } else {
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             }
-            out += GalleryItem(ContentUris.withAppendedId(base, c.getLong(iId)), isVideo)
+            out += CameraGalleryItem(ContentUris.withAppendedId(base, c.getLong(iId)), isVideo)
         }
     }
     out
@@ -334,7 +334,7 @@ fun CameraCaptureScreen(
     }
 
     var hasGalleryPerm by remember { mutableStateOf(hasGalleryPermission(context)) }
-    var galleryItems by remember { mutableStateOf<List<GalleryItem>>(emptyList()) }
+    var galleryItems by remember { mutableStateOf<List<CameraGalleryItem>>(emptyList()) }
     val galleryPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { hasGalleryPerm = hasGalleryPermission(context) }

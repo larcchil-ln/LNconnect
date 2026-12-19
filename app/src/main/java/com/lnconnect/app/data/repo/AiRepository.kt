@@ -11,9 +11,38 @@ import com.lnconnect.app.data.api.AiImageResponse
 import com.lnconnect.app.data.api.AiMessageDto
 import com.lnconnect.app.data.api.AiProofreadRequest
 import com.lnconnect.app.data.api.AiProofreadResponse
+import com.lnconnect.app.data.api.AiCardDto
+import com.lnconnect.app.data.api.AiReplyDto
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** Kejadian dari aliran jawaban LN AI (SSE). */
+sealed interface AiStreamEvent {
+    /** Satu langkah kerja (mis. "Mencari cuaca di Batu"); [done] = sudah selesai. */
+    data class Step(val id: String, val label: String, val detail: String?, val done: Boolean) : AiStreamEvent
+    data class Cards(val cards: List<AiCardDto>) : AiStreamEvent
+    data class Delta(val text: String) : AiStreamEvent
+    data class Done(val conversationId: String, val answer: String, val createdAt: Long) : AiStreamEvent
+}
+
+/** Kegagalan dari server selama streaming; [fallbackOk] true bila aman mencoba jalur non-streaming. */
+class AiStreamException(message: String, val fallbackOk: Boolean) : IOException(message)
+
+private val streamJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
 @Singleton
 class AiRepository @Inject constructor(private val aiApi: AiApi) {
@@ -23,10 +52,11 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
         imageBase64: String? = null,
         imageMime: String? = null,
         docName: String? = null,
-        docContext: String? = null
+        docContext: String? = null,
+        replyTo: AiReplyDto? = null
     ): Result<AiChatResponse> =
         try {
-            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext))
+            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body)
             else {
@@ -35,6 +65,68 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
                 Result.failure(IOException("LN AI gagal merespons (${response.code()})." + (detail?.let { " $it" } ?: "")))
             }
         } catch (error: Exception) { Result.failure(error) }
+
+    /**
+     * Kirim pesan dan terima jawaban sebagai aliran kejadian. Koneksi tetap hidup selama server bekerja
+     * (ada detak "ping"), sehingga jawaban panjang tidak lagi kena timeout seperti permintaan biasa.
+     * Bila server belum mendukung streaming (404/405) aliran gagal dengan [AiStreamException.fallbackOk] = true.
+     */
+    fun streamMessage(
+        message: String,
+        conversationId: String?,
+        imageBase64: String? = null,
+        imageMime: String? = null,
+        docName: String? = null,
+        docContext: String? = null,
+        replyTo: AiReplyDto? = null
+    ): Flow<AiStreamEvent> = flow {
+        val response = aiApi.sendMessageStream(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo))
+        if (!response.isSuccessful) {
+            val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+            val detail = Regex("\"message\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
+            val code = response.code()
+            throw AiStreamException(detail ?: "LN AI gagal merespons ($code).", fallbackOk = code == 404 || code == 405 || code >= 500)
+        }
+        val body = response.body() ?: throw AiStreamException("Respons LN AI kosong.", fallbackOk = true)
+        // Tutup koneksi seketika bila coroutine dibatalkan (tombol Stop) agar bacaan yang sedang menunggu langsung putus.
+        val closer = currentCoroutineContext()[Job]?.invokeOnCompletion { runCatching { body.close() } }
+        var finished = false
+        try {
+            val source = body.source()
+            while (true) {
+                val line = source.readUtf8Line() ?: break
+                if (!line.startsWith("data:")) continue // ": ping" dan baris kosong
+                val payload = line.removePrefix("data:").trim()
+                if (payload.isEmpty()) continue
+                val obj = runCatching { streamJson.parseToJsonElement(payload).jsonObject }.getOrNull() ?: continue
+                when (obj.str("type")) {
+                    "step" -> emit(AiStreamEvent.Step(obj.str("id") ?: "step", obj.str("label").orEmpty(), obj.str("detail"), obj.str("state") == "done"))
+                    "cards" -> {
+                        val cards = runCatching {
+                            streamJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(AiCardDto.serializer()), obj["cards"]!!.jsonArray)
+                        }.getOrDefault(emptyList())
+                        if (cards.isNotEmpty()) emit(AiStreamEvent.Cards(cards))
+                    }
+                    "delta" -> obj.str("text")?.let { emit(AiStreamEvent.Delta(it)) }
+                    "done" -> {
+                        finished = true
+                        emit(AiStreamEvent.Done(
+                            obj.str("conversation_id").orEmpty(), obj.str("answer").orEmpty(),
+                            obj["created_at"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+                        ))
+                        break
+                    }
+                    "error" -> throw AiStreamException(obj.str("message") ?: "LN AI gagal merespons.", fallbackOk = false)
+                }
+            }
+        } finally {
+            closer?.dispose()
+            runCatching { body.close() }
+        }
+        if (!finished) throw AiStreamException("Koneksi terputus sebelum jawaban selesai.", fallbackOk = true)
+    }.flowOn(Dispatchers.IO)
+
+    private fun JsonObject.str(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
 
     /** Tanya LN AI tentang satu pesan di chat (tanpa menyimpan riwayat). */
     suspend fun ask(question: String, mode: String, instruction: String?, context: List<String>): Result<AiAskResponse> =

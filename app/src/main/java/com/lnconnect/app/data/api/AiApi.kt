@@ -8,6 +8,8 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Streaming
+import okhttp3.ResponseBody
 
 @Serializable
 data class AiChatRequest(
@@ -17,8 +19,12 @@ data class AiChatRequest(
     @SerialName("image_mime") val imageMime: String? = null,
     /** Mode belajar: nama PDF dan potongan teks relevan yang dipilih di aplikasi. */
     @SerialName("doc_name") val docName: String? = null,
-    @SerialName("doc_context") val docContext: String? = null
+    @SerialName("doc_context") val docContext: String? = null,
+    /** Pesan yang sedang dibalas (swipe/reply); dikirim sebagai konteks ke LN AI. */
+    @SerialName("reply_to") val replyTo: AiReplyDto? = null
 )
+@Serializable
+data class AiReplyDto(val role: String, val text: String)
 @Serializable
 data class AiChatResponse(
     @SerialName("conversation_id") val conversationId: String,
@@ -90,6 +96,10 @@ interface AiApi {
     suspend fun generateImage(@Body request: AiImageRequest): Response<AiImageResponse>
     @POST("api/ai/chat")
     suspend fun sendMessage(@Body request: AiChatRequest): Response<AiChatResponse>
+    /** Versi streaming (SSE): langkah status, kartu data, lalu jawaban yang mengalir. */
+    @Streaming
+    @POST("api/ai/chat/stream")
+    suspend fun sendMessageStream(@Body request: AiChatRequest): Response<ResponseBody>
     @GET("api/ai/conversations")
     suspend fun getConversations(): Response<AiConversationsResponse>
     @DELETE("api/ai/conversations/{id}")
