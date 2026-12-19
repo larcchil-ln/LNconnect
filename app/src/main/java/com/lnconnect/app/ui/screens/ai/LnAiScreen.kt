@@ -3,10 +3,12 @@ package com.lnconnect.app.ui.screens.ai
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -37,9 +40,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
@@ -63,6 +71,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,13 +104,18 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.lnconnect.app.data.api.AiConversationDto
+import com.lnconnect.app.ui.screens.chatroom.MarkdownText
 import com.lnconnect.app.data.local.ChatLockStore
 import com.lnconnect.app.ui.theme.LNTheme
 import java.io.File
@@ -114,6 +130,7 @@ private val AiAccent = Color(0xFF4ADE80)
 private fun formatTime(millis: Long): String =
     SimpleDateFormat("HH.mm", Locale.getDefault()).format(Date(millis))
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LnAiScreen(
     onBack: () -> Unit,
@@ -138,6 +155,13 @@ fun LnAiScreen(
         uri?.let { viewModel.proofreadPdf(it) }
     }
     var viewerPath by remember { mutableStateOf<String?>(null) }
+    var pendingImage by remember { mutableStateOf<Uri?>(null) }
+    var attachMenuOpen by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<AiConversationDto?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) { pendingImage = uri; imageMode = false }
+    }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -216,6 +240,9 @@ fun LnAiScreen(
                     Text("LN AI", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("Asisten Pintar LNConnect", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
                 }
+                IconButton(onClick = { viewModel.loadConversations(); historyOpen = true }) {
+                    Icon(Icons.Rounded.History, contentDescription = "Riwayat", tint = Color.White)
+                }
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", tint = Color.White)
@@ -223,7 +250,7 @@ fun LnAiScreen(
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
                             text = { Text("Percakapan baru") },
-                            onClick = { menuOpen = false; viewModel.newConversation(); prompt = "" }
+                            onClick = { menuOpen = false; viewModel.newConversation(); prompt = ""; pendingImage = null }
                         )
                         DropdownMenuItem(
                             text = { Text(if (state.autoSpeak) "✓ Balas dengan suara" else "Balas dengan suara") },
@@ -252,7 +279,14 @@ fun LnAiScreen(
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (state.messages.isEmpty()) {
+                if (state.isRestoring) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                        }
+                    }
+                }
+                if (state.messages.isEmpty() && !state.isRestoring) {
                     item {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                             LnAiMascot(size = 214.dp)
@@ -325,101 +359,126 @@ fun LnAiScreen(
                 }
                 itemsIndexed(state.messages) { index, message ->
                     val isUser = message.role == "user"
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        if (!isUser) {
-                            AiAvatar()
-                            Spacer(Modifier.width(10.dp))
-                        }
-                        Column(
-                            Modifier.fillMaxWidth(if (isUser) 0.82f else 0.8f),
-                            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
-                        ) {
-                            Surface(
-                                color = if (isUser) colors.primaryStart else colors.surface,
-                                shape = RoundedCornerShape(20.dp),
-                                shadowElevation = if (isUser) 0.dp else 3.dp
-                            ) {
-                                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                    Text(
-                                        message.content,
-                                        color = if (isUser) Color.White else colors.textPrimary,
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                    message.docText?.let { doc ->
-                                        val baseName = (message.docName ?: "dokumen").removeSuffix(".pdf").removeSuffix(".PDF")
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            if (doc.length > 420) doc.take(420).trimEnd() + "…" else doc,
-                                            color = colors.textSecondary,
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                        Row {
-                                            TextButton(onClick = {
-                                                pendingExport = baseName to doc
-                                                exportLauncher.launch("${baseName}_dikoreksi.pdf")
-                                            }) {
-                                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
-                                                Text("  Simpan PDF", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
-                                            }
-                                            TextButton(onClick = {
-                                                clipboard.setText(AnnotatedString(doc))
-                                                Toast.makeText(context, "Teks disalin", Toast.LENGTH_SHORT).show()
-                                            }) {
-                                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
-                                                Text("  Salin", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
-                                            }
+                    if (isUser) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Column(Modifier.fillMaxWidth(0.88f), horizontalAlignment = Alignment.End) {
+                                Surface(color = colors.primaryStart, shape = RoundedCornerShape(22.dp)) {
+                                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                        message.imagePath?.let { path ->
+                                            AsyncImage(
+                                                model = File(path),
+                                                contentDescription = "Gambar yang dilampirkan",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(180.dp).clip(RoundedCornerShape(14.dp))
+                                                    .clickable { viewerPath = path }
+                                            )
+                                            Spacer(Modifier.height(8.dp))
                                         }
-                                    }
-                                    message.imagePath?.let { path ->
-                                        Spacer(Modifier.height(10.dp))
-                                        AsyncImage(
-                                            model = File(path),
-                                            contentDescription = "Gambar buatan LN AI",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-                                                .clickable { viewerPath = path }
-                                        )
-                                        Row {
-                                            TextButton(onClick = { pickedChats = emptySet(); shareImagePath = path }) {
-                                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
-                                                Text("  Kirim", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
-                                            }
-                                            TextButton(onClick = { viewModel.saveImage(path) }) {
-                                                Icon(Icons.Rounded.Download, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
-                                                Text("  Simpan", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
-                                            }
-                                        }
+                                        Text(message.content, color = Color.White, style = MaterialTheme.typography.bodyLarge)
                                     }
                                 }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     formatTime(message.time),
                                     Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                                     color = colors.textSecondary,
                                     style = MaterialTheme.typography.labelSmall
                                 )
-                                if (!isUser && message.imagePath == null && message.docText == null) {
-                                    val speaking = state.speakingIndex == index
-                                    IconButton(onClick = { viewModel.toggleSpeak(index) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(
-                                            if (speaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                                            contentDescription = if (speaking) "Hentikan suara" else "Bacakan",
-                                            tint = colors.primaryStart,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                            }
+                        }
+                    } else {
+                        // Jawaban AI selebar layar (seperti Claude): tanpa avatar di samping, teks memakai seluruh lebar.
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = colors.surface,
+                            shape = RoundedCornerShape(22.dp),
+                            shadowElevation = 3.dp
+                        ) {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AiAvatar(size = 30.dp)
+                                    Text(
+                                        "LN AI",
+                                        Modifier.padding(start = 8.dp).weight(1f),
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    Text(
+                                        formatTime(message.time),
+                                        color = colors.textSecondary,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                MarkdownText(message.content)
+                                message.docText?.let { doc ->
+                                    val baseName = (message.docName ?: "dokumen").removeSuffix(".pdf").removeSuffix(".PDF")
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        if (doc.length > 420) doc.take(420).trimEnd() + "…" else doc,
+                                        color = colors.textSecondary,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Row {
+                                        TextButton(onClick = {
+                                            pendingExport = baseName to doc
+                                            exportLauncher.launch("${baseName}_dikoreksi.pdf")
+                                        }) {
+                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                            Text("  Simpan PDF", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        TextButton(onClick = {
+                                            clipboard.setText(AnnotatedString(doc))
+                                            Toast.makeText(context, "Teks disalin", Toast.LENGTH_SHORT).show()
+                                        }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                            Text("  Salin", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
-                                    IconButton(onClick = { viewModel.saveVoice(index) }, modifier = Modifier.size(32.dp)) {
-                                        Icon(
-                                            Icons.Rounded.Download,
-                                            contentDescription = "Simpan suara",
-                                            tint = colors.textSecondary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                }
+                                message.imagePath?.let { path ->
+                                    Spacer(Modifier.height(10.dp))
+                                    AsyncImage(
+                                        model = File(path),
+                                        contentDescription = "Gambar buatan LN AI",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
+                                            .clickable { viewerPath = path }
+                                    )
+                                    Row {
+                                        TextButton(onClick = { pickedChats = emptySet(); shareImagePath = path }) {
+                                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                            Text("  Kirim", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        TextButton(onClick = { viewModel.saveImage(path) }) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                            Text("  Simpan", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                                if (message.imagePath == null && message.docText == null) {
+                                    val speaking = state.speakingIndex == index
+                                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(message.content))
+                                                Toast.makeText(context, "Jawaban disalin", Toast.LENGTH_SHORT).show()
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin", tint = colors.textSecondary, modifier = Modifier.size(19.dp))
+                                        }
+                                        IconButton(onClick = { viewModel.toggleSpeak(index) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(
+                                                if (speaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                                contentDescription = if (speaking) "Hentikan suara" else "Bacakan",
+                                                tint = colors.primaryStart,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = { viewModel.saveVoice(index) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Rounded.Download, contentDescription = "Simpan suara", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                                        }
                                     }
                                 }
                             }
@@ -444,93 +503,223 @@ fun LnAiScreen(
                 }
             }
 
-            // ===== Kolom input =====
-            Column(Modifier.navigationBarsPadding().padding(horizontal = 14.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            // ===== Kolom input (luas & membesar seperti Claude) =====
+            Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 8.dp, top = 6.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(28.dp),
+                    color = colors.surface,
+                    shadowElevation = 6.dp
                 ) {
-                    Surface(
-                        modifier = Modifier.weight(1f).height(54.dp),
-                        shape = RoundedCornerShape(27.dp),
-                        color = colors.surface,
-                        shadowElevation = 4.dp
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                                enabled = !state.isSending,
-                                modifier = Modifier.padding(start = 4.dp).size(40.dp)
-                            ) {
-                                Icon(Icons.Rounded.AttachFile, contentDescription = "Lampirkan PDF untuk dikoreksi", tint = colors.textSecondary)
+                    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        pendingImage?.let { uri ->
+                            Box(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 4.dp)) {
+                                AsyncImage(
+                                    model = uri,
+                                    contentDescription = "Gambar terlampir",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(76.dp).clip(RoundedCornerShape(14.dp))
+                                )
+                                IconButton(
+                                    onClick = { pendingImage = null },
+                                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-8).dp)
+                                        .size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.65f))
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Hapus gambar", tint = Color.White, modifier = Modifier.size(14.dp))
+                                }
                             }
-                            IconButton(
-                                onClick = { imageMode = !imageMode },
-                                enabled = !state.isSending,
-                                modifier = Modifier.size(40.dp).clip(CircleShape)
+                        }
+                        TextField(
+                            value = prompt,
+                            onValueChange = { prompt = it },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                            placeholder = {
+                                Text(
+                                    when {
+                                        imageMode -> "Deskripsikan gambar yang ingin dibuat..."
+                                        pendingImage != null -> "Tanyakan sesuatu tentang gambar ini..."
+                                        else -> "Tanya LN AI apa saja..."
+                                    }
+                                )
+                            },
+                            minLines = 1,
+                            maxLines = 8,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent
+                            )
+                        )
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                IconButton(
+                                    onClick = { attachMenuOpen = true },
+                                    enabled = !state.isSending,
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "Lampirkan", tint = colors.textSecondary)
+                                }
+                                DropdownMenu(expanded = attachMenuOpen, onDismissRequest = { attachMenuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Foto dari galeri") },
+                                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                        onClick = {
+                                            attachMenuOpen = false
+                                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("PDF untuk dikoreksi") },
+                                        leadingIcon = { Icon(Icons.Rounded.AttachFile, contentDescription = null) },
+                                        onClick = {
+                                            attachMenuOpen = false
+                                            pdfPicker.launch(arrayOf("application/pdf"))
+                                        }
+                                    )
+                                }
+                            }
+                            Row(
+                                Modifier.clip(RoundedCornerShape(50))
                                     .background(if (imageMode) colors.primaryStart else Color.Transparent)
+                                    .border(1.dp, if (imageMode) Color.Transparent else colors.outline, RoundedCornerShape(50))
+                                    .clickable(enabled = !state.isSending) { imageMode = !imageMode; if (imageMode) pendingImage = null }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    Icons.Rounded.Image,
-                                    contentDescription = if (imageMode) "Mode gambar aktif" else "Mode gambar",
-                                    tint = if (imageMode) Color.White else colors.textSecondary
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (imageMode) Color.White else colors.textSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    "  Buat gambar",
+                                    color = if (imageMode) Color.White else colors.textSecondary,
+                                    style = MaterialTheme.typography.labelLarge
                                 )
                             }
-                            TextField(
-                                value = prompt,
-                                onValueChange = { prompt = it },
-                                modifier = Modifier.weight(1f),
-                                placeholder = { Text(if (imageMode) "Deskripsikan gambar..." else "Tulis pesan...") },
-                                maxLines = 4,
-                                enabled = !state.isSending,
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    disabledIndicatorColor = Color.Transparent
+                            Spacer(Modifier.weight(1f))
+                            val canSendNow = prompt.isNotBlank() || pendingImage != null
+                            val showStop = state.isSending
+                            val showMic = !showStop && !canSendNow && !imageMode
+                            val enabledAction = showStop || showMic || canSendNow
+                            IconButton(
+                                onClick = {
+                                    when {
+                                        showStop -> viewModel.stopGenerating()
+                                        showMic -> startMic()
+                                        imageMode -> { viewModel.generateImage(prompt); prompt = "" }
+                                        else -> {
+                                            viewModel.sendMessage(prompt, pendingImage)
+                                            prompt = ""; pendingImage = null
+                                        }
+                                    }
+                                },
+                                enabled = enabledAction,
+                                modifier = Modifier.size(46.dp).clip(CircleShape).background(
+                                    if (enabledAction) Brush.linearGradient(listOf(colors.primaryEnd, colors.primaryStart))
+                                    else Brush.linearGradient(listOf(colors.primaryStart.copy(alpha = 0.4f), colors.primaryStart.copy(alpha = 0.4f)))
                                 )
-                            )
+                            ) {
+                                when {
+                                    showStop -> Icon(Icons.Rounded.Stop, contentDescription = "Hentikan", tint = Color.White)
+                                    showMic -> Icon(Icons.Rounded.Mic, contentDescription = "Bicara", tint = Color.White)
+                                    else -> Icon(Icons.Rounded.ArrowUpward, contentDescription = "Kirim", tint = Color.White)
+                                }
+                            }
                         }
                     }
-                    val showMic = prompt.isBlank() && !imageMode
-                    val canSend = (prompt.isNotBlank() || showMic) && !state.isSending
-                    IconButton(
-                        onClick = {
-                            if (showMic) startMic()
-                            else {
-                                if (imageMode) viewModel.generateImage(prompt) else viewModel.sendMessage(prompt)
-                                prompt = ""
-                            }
-                        },
-                        enabled = canSend,
-                        modifier = Modifier.padding(start = 10.dp).size(54.dp)
-                            .shadow(6.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(
-                                if (canSend) Brush.linearGradient(listOf(colors.primaryEnd, colors.primaryStart))
-                                else Brush.linearGradient(listOf(colors.primaryStart.copy(alpha = 0.55f), colors.primaryStart.copy(alpha = 0.55f)))
-                            )
-                    ) {
-                        if (showMic) Icon(Icons.Rounded.Mic, contentDescription = "Bicara", tint = Color.White)
-                        else Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Kirim", tint = Color.White)
-                    }
                 }
+                Text(
+                    "LN AI bisa keliru. Periksa info penting.",
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    textAlign = TextAlign.Center,
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+
+    if (historyOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { historyOpen = false },
+            sheetState = sheetState,
+            containerColor = colors.surface
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp)) {
+                Text("Riwayat percakapan", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(Brush.linearGradient(listOf(colors.primaryEnd, colors.primaryStart)))
+                        .clickable {
+                            viewModel.newConversation(); prompt = ""; pendingImage = null; historyOpen = false
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = colors.primaryEnd, modifier = Modifier.size(16.dp))
-                    Text(
-                        " Powered by LN AI",
-                        color = colors.textSecondary,
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White)
+                    Text("  Percakapan baru", color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(8.dp))
+                when {
+                    state.historyLoading && state.conversations.isEmpty() ->
+                        Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = colors.primaryStart)
+                        }
+                    state.conversations.isEmpty() ->
+                        Text("Belum ada riwayat. Percakapanmu akan tersimpan di sini.", color = colors.textSecondary, modifier = Modifier.padding(vertical = 24.dp))
+                    else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                        items(state.conversations, key = { it.id }) { conversation ->
+                            val current = conversation.id == state.conversationId
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(if (current) colors.primaryStart.copy(alpha = 0.12f) else Color.Transparent)
+                                    .clickable { viewModel.openConversation(conversation.id); historyOpen = false }
+                                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        conversation.title.removePrefix("🖼️ "),
+                                        color = colors.textPrimary,
+                                        maxLines = 2,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Text(
+                                        SimpleDateFormat("d MMM yyyy, HH.mm", Locale("id", "ID")).format(Date(conversation.updatedAt)),
+                                        color = colors.textSecondary,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                                IconButton(onClick = { deleteTarget = conversation }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Hapus", tint = colors.textSecondary)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Hapus percakapan?") },
+            text = { Text("\"${target.title.removePrefix("🖼️ ").take(60)}\" akan dihapus permanen.") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.deleteConversation(target.id); deleteTarget = null }) { Text("Hapus") }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Batal") } }
+        )
     }
 
     viewerPath?.let { path ->
@@ -631,15 +820,15 @@ private fun SuggestionRow(icon: ImageVector, label: String, onClick: () -> Unit)
 }
 
 @Composable
-private fun AiAvatar() {
+private fun AiAvatar(size: Dp = 44.dp) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape)
+        Modifier.size(size).clip(CircleShape)
             .background(Brush.verticalGradient(listOf(Color(0xFF0E6B45), Color(0xFF053D29))))
             .border(1.dp, AiAccent.copy(alpha = 0.6f), CircleShape),
         contentAlignment = Alignment.TopCenter
     ) {
-        Box(Modifier.requiredSize(78.dp).offset(y = (-7).dp)) {
-            LnAiMascot(size = 78.dp, animated = false, showOrbit = false)
+        Box(Modifier.requiredSize(size * 1.77f).offset(y = -(size * 0.16f))) {
+            LnAiMascot(size = size * 1.77f, animated = false, showOrbit = false)
         }
     }
 }

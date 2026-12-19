@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lnconnect.app.data.api.AiConversationDto
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.PdfTools
 import com.lnconnect.app.data.repo.ProofreadHttpException
@@ -17,6 +18,8 @@ import com.lnconnect.app.data.repo.ChatRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +51,12 @@ data class LnAiUiState(
     /** Jika aktif, balasan AI otomatis dibacakan. */
     val autoSpeak: Boolean = false,
     /** Indeks pesan yang sedang dibacakan, -1 jika tidak ada. */
-    val speakingIndex: Int = -1
+    val speakingIndex: Int = -1,
+    /** Sedang memuat percakapan tersimpan dari server. */
+    val isRestoring: Boolean = false,
+    /** Daftar riwayat percakapan untuk panel Riwayat. */
+    val conversations: List<AiConversationDto> = emptyList(),
+    val historyLoading: Boolean = false
 )
 
 @HiltViewModel
@@ -63,6 +71,13 @@ class LnAiViewModel @Inject constructor(
     val uiState: StateFlow<LnAiUiState> = _uiState.asStateFlow()
 
     private val voice = LnAiVoice(context) { _uiState.update { it.copy(speakingIndex = -1) } }
+    private val prefs = context.getSharedPreferences("ln_ai", Context.MODE_PRIVATE)
+    private var sendJob: Job? = null
+
+    init {
+        // Buka kembali percakapan terakhir agar sesi tidak hilang saat keluar lalu masuk lagi.
+        prefs.getString(KEY_LAST_CONVERSATION, null)?.let { openConversation(it) }
+    }
 
     override fun onCleared() {
         voice.shutdown()
@@ -79,13 +94,42 @@ class LnAiViewModel @Inject constructor(
     /** Daftar chat untuk pilihan tujuan tombol "Kirim ke chat". */
     val chats = chatRepository.activeChatsFlow
 
-    fun sendMessage(rawMessage: String) {
-        val message = rawMessage.trim()
+    fun sendMessage(rawMessage: String, imageUri: Uri? = null) {
+        val typed = rawMessage.trim()
+        val message = if (typed.isEmpty() && imageUri != null) "Jelaskan gambar ini." else typed
         val current = _uiState.value
         if (message.isEmpty() || current.isSending) return
-        _uiState.value = current.copy(messages = current.messages + LnAiMessage("user", message), isSending = true, error = null)
-        viewModelScope.launch {
-            repository.sendMessage(message, current.conversationId)
+        // ID percakapan dibuat di sisi aplikasi supaya tetap konsisten walau permintaan dibatalkan.
+        val conversationId = current.conversationId ?: UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_LAST_CONVERSATION, conversationId).apply()
+        val withoutImage = imageUri == null
+        _uiState.value = current.copy(
+            messages = if (withoutImage) current.messages + LnAiMessage("user", message) else current.messages,
+            conversationId = conversationId,
+            isSending = true,
+            error = null,
+            progress = if (withoutImage) null else "Menyiapkan gambar..."
+        )
+        sendJob = viewModelScope.launch {
+            var imageBase64: String? = null
+            if (imageUri != null) {
+                val prepared = runCatching {
+                    val media = mediaHelper.prepareCompressedImage(imageUri, 1280, 80)
+                    val b64 = withContext(Dispatchers.IO) { Base64.encodeToString(media.file.readBytes(), Base64.NO_WRAP) }
+                    media.file.absolutePath to b64
+                }.getOrElse {
+                    ensureActive()
+                    _uiState.update { st -> st.copy(isSending = false, progress = null, error = it.message ?: "Gambar tidak dapat dibaca.") }
+                    return@launch
+                }
+                imageBase64 = prepared.second
+                _uiState.update { st ->
+                    st.copy(messages = st.messages + LnAiMessage("user", message, imagePath = prepared.first), progress = null)
+                }
+            }
+            val result = repository.sendMessage(message, conversationId, imageBase64, imageBase64?.let { "image/jpeg" })
+            ensureActive() // dibatalkan lewat tombol Stop -> jangan tampilkan apa pun
+            result
                 .onSuccess { response ->
                     _uiState.value = _uiState.value.copy(
                         messages = _uiState.value.messages + LnAiMessage("assistant", response.answer),
@@ -101,6 +145,60 @@ class LnAiViewModel @Inject constructor(
         }
     }
 
+    /** Hentikan permintaan yang sedang berjalan (tombol Stop). Pesan yang sudah dikirim tetap tampil. */
+    fun stopGenerating() {
+        sendJob?.cancel()
+        sendJob = null
+        _uiState.update { it.copy(isSending = false, isGeneratingImage = false, progress = null, notice = "Dihentikan") }
+    }
+
+    // ---------- Riwayat & sesi ----------
+    fun openConversation(id: String) {
+        sendJob?.cancel(); sendJob = null
+        voice.stop()
+        _uiState.update {
+            it.copy(
+                messages = emptyList(), conversationId = id, isRestoring = true, isSending = false,
+                progress = null, error = null, speakingIndex = -1
+            )
+        }
+        prefs.edit().putString(KEY_LAST_CONVERSATION, id).apply()
+        viewModelScope.launch {
+            repository.getMessages(id)
+                .onSuccess { list ->
+                    _uiState.update { st ->
+                        if (st.conversationId != id) st
+                        else st.copy(
+                            isRestoring = false,
+                            messages = list.map { LnAiMessage(it.role, it.content, time = it.createdAt) }
+                        )
+                    }
+                }
+                .onFailure { _uiState.update { st -> st.copy(isRestoring = false) } }
+        }
+    }
+
+    fun loadConversations() {
+        _uiState.update { it.copy(historyLoading = true) }
+        viewModelScope.launch {
+            repository.getConversations()
+                .onSuccess { list -> _uiState.update { it.copy(conversations = list, historyLoading = false) } }
+                .onFailure { err -> _uiState.update { it.copy(historyLoading = false, notice = err.message ?: "Gagal memuat riwayat.") } }
+        }
+    }
+
+    fun deleteConversation(id: String) {
+        viewModelScope.launch {
+            repository.deleteConversation(id)
+                .onSuccess {
+                    val wasCurrent = _uiState.value.conversationId == id
+                    _uiState.update { st -> st.copy(conversations = st.conversations.filterNot { it.id == id }) }
+                    if (wasCurrent) newConversation()
+                }
+                .onFailure { err -> _uiState.update { it.copy(notice = err.message ?: "Gagal menghapus percakapan.") } }
+        }
+    }
+
     fun generateImage(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         val current = _uiState.value
@@ -111,8 +209,8 @@ class LnAiViewModel @Inject constructor(
             isGeneratingImage = true,
             error = null
         )
-        viewModelScope.launch {
-            repository.generateImage(prompt)
+        sendJob = viewModelScope.launch {
+            val imageResult = repository.generateImage(prompt)
                 .mapCatching { response ->
                     withContext(Dispatchers.IO) {
                         val bytes = Base64.decode(response.imageBase64, Base64.DEFAULT)
@@ -120,6 +218,8 @@ class LnAiViewModel @Inject constructor(
                         File(dir, "${UUID.randomUUID()}.jpg").also { it.writeBytes(bytes) }.absolutePath
                     }
                 }
+            ensureActive()
+            imageResult
                 .onSuccess { path ->
                     _uiState.value = _uiState.value.copy(
                         messages = _uiState.value.messages + LnAiMessage("assistant", "Ini gambarnya ✨", imagePath = path),
@@ -165,7 +265,7 @@ class LnAiViewModel @Inject constructor(
             messages = current.messages + LnAiMessage("user", "📄 $fileName\nTolong koreksi dokumen ini."),
             isSending = true, error = null, progress = "Membaca PDF..."
         )
-        viewModelScope.launch {
+        sendJob = viewModelScope.launch {
             val pdf = withContext(Dispatchers.IO) { runCatching { PdfTools.extractText(context, uri) } }
                 .getOrElse { failProofread(it.message ?: "PDF tidak dapat dibaca."); return@launch }
 
@@ -188,6 +288,7 @@ class LnAiViewModel @Inject constructor(
                 if (firstError != null && !(firstError is ProofreadHttpException && firstError.code == 429)) {
                     result = repository.proofread(chunk) // coba ulang sekali
                 }
+                ensureActive()
                 val response = result.getOrNull()
                 val error = result.exceptionOrNull()
                 when {
@@ -305,9 +406,15 @@ class LnAiViewModel @Inject constructor(
 
 
     fun newConversation() {
+        sendJob?.cancel(); sendJob = null
         voice.stop()
-        _uiState.update { LnAiUiState(voiceLang = it.voiceLang, autoSpeak = it.autoSpeak) }
+        prefs.edit().remove(KEY_LAST_CONVERSATION).apply()
+        _uiState.update { LnAiUiState(voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, conversations = it.conversations) }
     }
     fun clearError() { _uiState.value = _uiState.value.copy(error = null) }
     fun clearNotice() { _uiState.value = _uiState.value.copy(notice = null) }
+
+    private companion object {
+        const val KEY_LAST_CONVERSATION = "last_conversation_id"
+    }
 }

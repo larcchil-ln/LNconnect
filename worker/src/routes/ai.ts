@@ -6,7 +6,10 @@ import type { AppVariables, Env } from "../types";
 
 const chatSchema = z.object({
   message: z.string().trim().min(1).max(6000),
-  conversation_id: z.string().uuid().nullish()
+  conversation_id: z.string().uuid().nullish(),
+  // Gambar opsional (JPEG/PNG/WebP, base64 tanpa prefix data:) untuk ditanyakan ke LN AI.
+  image_base64: z.string().max(3_000_000).nullish(),
+  image_mime: z.enum(["image/jpeg", "image/png", "image/webp"]).nullish()
 });
 
 const aiRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -16,6 +19,8 @@ aiRoutes.use("*", requireAuth);
 // Model Workers AI. Model baru (GLM, gpt-oss, dll.) membalas format OpenAI (choices[0].message.content),
 // model lama membalas { response }. Kita dukung keduanya.
 const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
+// Model yang bisa membaca gambar (vision) untuk pertanyaan bersama foto.
+const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
 function extractAnswer(result: unknown): string {
   if (typeof result === "string") return result.trim();
@@ -67,7 +72,7 @@ aiRoutes.use("*", async (c, next) => {
 const SYSTEM_PROMPT = `Kamu adalah LN AI, asisten cerdas yang terintegrasi di aplikasi LNConnect.
 Jawab dengan bahasa yang digunakan pengguna; utamakan bahasa Indonesia yang alami, jelas, ramah, dan tidak bertele-tele.
 Kamu dapat membantu pertanyaan umum serta menjelaskan fitur LNConnect. Jangan mengaku dapat mengakses data akun, pesan pribadi, lokasi, atau melakukan tindakan di aplikasi kecuali informasi tersebut benar-benar diberikan melalui konteks.
-Jika tidak yakin, katakan dengan jujur. Jangan mengarang fakta.\nJawab ringkas dan langsung ke inti (sekitar 150-250 kata) kecuali pengguna meminta penjelasan panjang.`;
+Kamu tidak punya akses internet atau data real-time (cuaca, berita, harga, skor, jadwal terbaru); jika diminta, katakan terus terang dan sarankan sumber yang tepat, jangan menebak.\nJika tidak yakin, katakan dengan jujur. Jangan mengarang fakta. Untuk hitungan dan logika, kerjakan langkah demi langkah lalu periksa ulang hasilnya.\nBila pengguna melampirkan gambar, deskripsikan dan jawab berdasarkan apa yang benar-benar terlihat; katakan jika bagian gambar kurang jelas.\nFormat: boleh **tebal**, daftar "- " atau "1.", dan blok kode bila perlu. Jawab langsung ke inti; beri penjelasan lebih panjang bila pertanyaannya memang butuh.`;
 
 aiRoutes.post("/ai/chat", async (c) => {
   const { userId } = c.get("auth");
@@ -79,14 +84,20 @@ aiRoutes.post("/ai/chat", async (c) => {
   const requestedConversationId: string | undefined = parsed.data.conversation_id ?? undefined;
   const conversationId = requestedConversationId ?? crypto.randomUUID();
 
+  // ID percakapan boleh dibuat klien (agar sesi tidak hilang jika permintaan dibatalkan).
+  // Jika ID belum ada, percakapan baru dibuat dengan ID itu; jika milik orang lain, ditolak.
+  let isNewConversation = !requestedConversationId;
   if (requestedConversationId) {
-    const owned = await c.env.DB.prepare(
-      "SELECT id FROM ln_ai_conversations WHERE id = ? AND user_id = ?"
-    ).bind(requestedConversationId, userId).first<{ id: string }>();
-    if (!owned) return c.json({ error: "conversation_not_found", message: "Percakapan tidak ditemukan." }, 404);
+    const existing = await c.env.DB.prepare(
+      "SELECT id, user_id FROM ln_ai_conversations WHERE id = ?"
+    ).bind(requestedConversationId).first<{ id: string; user_id: string }>();
+    if (existing && existing.user_id !== userId) {
+      return c.json({ error: "conversation_not_found", message: "Percakapan tidak ditemukan." }, 404);
+    }
+    if (!existing) isNewConversation = true;
   }
 
-  const history = requestedConversationId
+  const history = !isNewConversation
     ? await c.env.DB.prepare(
         `SELECT role, content FROM ln_ai_messages
          WHERE conversation_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 12`
@@ -95,8 +106,18 @@ aiRoutes.post("/ai/chat", async (c) => {
 
   type AiChatMessage =
     | { role: "system"; content: string }
-    | { role: "user"; content: string }
+    | { role: "user"; content: string | Array<Record<string, unknown>> }
     | { role: "assistant"; content: string };
+
+  const imageBase64 = parsed.data.image_base64?.replace(/^data:[^;]+;base64,/, "");
+  const imageMime = parsed.data.image_mime ?? "image/jpeg";
+  const hasImage = !!imageBase64 && imageBase64.length > 100;
+  const userContent: string | Array<Record<string, unknown>> = hasImage
+    ? [
+        { type: "text", text: message },
+        { type: "image_url", image_url: { url: `data:${imageMime};base64,${imageBase64}` } }
+      ]
+    : message;
 
   const messages: AiChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
@@ -104,7 +125,7 @@ aiRoutes.post("/ai/chat", async (c) => {
       role: item.role,
       content: item.content
     })),
-    { role: "user", content: message }
+    { role: "user", content: userContent }
   ];
 
   let answer = "";
@@ -113,7 +134,7 @@ aiRoutes.post("/ai/chat", async (c) => {
     // Coba sampai 2 kali: percobaan pertama 4096 token, kedua 6000 token bila jawaban kosong
     // (model "berpikir" bisa menghabiskan jatah token sebelum menulis jawaban).
     for (const maxTokens of [4096, 6000]) {
-      const result = await ai.run(AI_MODEL, { messages, max_tokens: maxTokens });
+      const result = await ai.run(hasImage ? VISION_MODEL : AI_MODEL, { messages, max_tokens: maxTokens, temperature: 0.4 });
       answer = extractAnswer(result);
       if (answer) break;
       console.error("LN AI empty answer, raw:", JSON.stringify(result).slice(0, 500));
@@ -129,7 +150,7 @@ aiRoutes.post("/ai/chat", async (c) => {
     const now = Date.now();
     const title = message.length > 64 ? `${message.slice(0, 61)}...` : message;
     const statements = [];
-    if (!requestedConversationId) {
+    if (isNewConversation) {
       statements.push(c.env.DB.prepare(
         "INSERT INTO ln_ai_conversations (id, user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
       ).bind(conversationId, userId, title, now, now));
@@ -141,7 +162,7 @@ aiRoutes.post("/ai/chat", async (c) => {
     statements.push(
       c.env.DB.prepare(
         "INSERT INTO ln_ai_messages (id, conversation_id, user_id, role, content, created_at) VALUES (?, ?, ?, 'user', ?, ?)"
-      ).bind(crypto.randomUUID(), conversationId, userId, message, now),
+      ).bind(crypto.randomUUID(), conversationId, userId, hasImage ? `🖼️ ${message}` : message, now),
       c.env.DB.prepare(
         "INSERT INTO ln_ai_messages (id, conversation_id, user_id, role, content, created_at) VALUES (?, ?, ?, 'assistant', ?, ?)"
       ).bind(crypto.randomUUID(), conversationId, userId, answer, now + 1)
@@ -283,6 +304,16 @@ aiRoutes.get("/ai/conversations", async (c) => {
     "SELECT id, title, created_at, updated_at FROM ln_ai_conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT 50"
   ).bind(userId).all();
   return c.json({ conversations: rows.results ?? [] });
+});
+
+aiRoutes.delete("/ai/conversations/:id", async (c) => {
+  const { userId } = c.get("auth");
+  const conversationId = c.req.param("id");
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM ln_ai_messages WHERE conversation_id = ? AND user_id = ?").bind(conversationId, userId),
+    c.env.DB.prepare("DELETE FROM ln_ai_conversations WHERE id = ? AND user_id = ?").bind(conversationId, userId)
+  ]);
+  return c.json({ ok: true });
 });
 
 aiRoutes.get("/ai/conversations/:id/messages", async (c) => {

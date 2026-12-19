@@ -17,9 +17,14 @@ import javax.inject.Singleton
 
 @Singleton
 class AiRepository @Inject constructor(private val aiApi: AiApi) {
-    suspend fun sendMessage(message: String, conversationId: String?): Result<AiChatResponse> =
+    suspend fun sendMessage(
+        message: String,
+        conversationId: String?,
+        imageBase64: String? = null,
+        imageMime: String? = null
+    ): Result<AiChatResponse> =
         try {
-            val response = aiApi.sendMessage(AiChatRequest(message, conversationId))
+            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body)
             else {
@@ -71,6 +76,13 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
             val response = aiApi.getConversations()
             if (response.isSuccessful) Result.success(response.body()?.conversations.orEmpty())
             else Result.failure(IOException("Gagal memuat riwayat (${response.code()})."))
+        } catch (error: Exception) { Result.failure(error) }
+
+    suspend fun deleteConversation(conversationId: String): Result<Unit> =
+        try {
+            val response = aiApi.deleteConversation(conversationId)
+            if (response.isSuccessful) Result.success(Unit)
+            else Result.failure(IOException("Gagal menghapus percakapan (${response.code()})."))
         } catch (error: Exception) { Result.failure(error) }
 
     suspend fun getMessages(conversationId: String): Result<List<AiMessageDto>> =

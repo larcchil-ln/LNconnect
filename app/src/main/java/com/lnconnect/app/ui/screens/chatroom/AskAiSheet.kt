@@ -463,7 +463,7 @@ private fun CustomQuestionField(value: String, enabled: Boolean, onValueChange: 
 
 /** Render markdown ringan: **tebal**, daftar "- " / "1." dan paragraf. */
 @Composable
-private fun MarkdownText(text: String) {
+internal fun MarkdownText(text: String) {
     val colors = LNTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         text.lines().forEach { raw ->

@@ -4,12 +4,18 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
 
 @Serializable
-data class AiChatRequest(val message: String, @SerialName("conversation_id") val conversationId: String? = null)
+data class AiChatRequest(
+    val message: String,
+    @SerialName("conversation_id") val conversationId: String? = null,
+    @SerialName("image_base64") val imageBase64: String? = null,
+    @SerialName("image_mime") val imageMime: String? = null
+)
 @Serializable
 data class AiChatResponse(@SerialName("conversation_id") val conversationId: String, val answer: String, @SerialName("created_at") val createdAt: Long = 0L)
 @Serializable
@@ -52,6 +58,8 @@ interface AiApi {
     suspend fun sendMessage(@Body request: AiChatRequest): Response<AiChatResponse>
     @GET("api/ai/conversations")
     suspend fun getConversations(): Response<AiConversationsResponse>
+    @DELETE("api/ai/conversations/{id}")
+    suspend fun deleteConversation(@Path("id") conversationId: String): Response<Unit>
     @GET("api/ai/conversations/{id}/messages")
     suspend fun getMessages(@Path("id") conversationId: String): Response<AiMessagesResponse>
 }
