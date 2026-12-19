@@ -1,6 +1,7 @@
 package com.lnconnect.app.data.repo
 
 import com.lnconnect.app.data.api.AiApi
+import com.lnconnect.app.data.api.AiIntentRequest
 import com.lnconnect.app.data.api.AiAskRequest
 import com.lnconnect.app.data.api.AiAskResponse
 import com.lnconnect.app.data.api.AiAppendRequest
@@ -180,6 +181,14 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
     /** Daftar model yang disediakan server; kosong bila server lama/offline (aplikasi memakai daftar bawaan). */
     suspend fun getModels(): List<AiModelDto> =
         try { aiApi.getModels().body()?.models.orEmpty() } catch (_: Exception) { emptyList() }
+
+    /** Minta AI menentukan apakah pesan yang menyertai foto = "edit" atau "ask"; null bila gagal/tidak jelas. */
+    suspend fun classifyImageIntent(message: String): String? =
+        try {
+            val intent = aiApi.classifyIntent(AiIntentRequest(message)).body()?.intent
+            intent?.takeIf { it == "edit" || it == "ask" }
+        } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+        catch (_: Exception) { null }
 
     suspend fun generateImage(
         prompt: String,
