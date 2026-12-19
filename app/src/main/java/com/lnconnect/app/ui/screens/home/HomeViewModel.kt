@@ -24,7 +24,7 @@ import javax.inject.Inject
 data class HomeUiState(
     val user: UserEntity? = null,
     val serverBaseUrl: String = "",
-    val themeMode: ThemeMode = ThemeMode.DARK,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentPreset: AccentPreset = AccentPreset.FOREST_EMERALD,
     val dynamicColor: Boolean = false,
     val totalUnread: Int = 0,
