@@ -212,6 +212,16 @@ aiRoutes.use("*", async (c, next) => {
   await next();
 });
 
+/** Pagar kode tiga backtick; disusun dari karakter agar tidak mengacaukan template literal di bawah. */
+const FENCE = "`".repeat(3);
+
+/** Tambahan prompt untuk mode belajar (ada dokumen PDF atau pengguna meminta visual/animasi). */
+const STUDY_PROMPT = `Mode belajar:
+- Bila ada blok <dokumen>, jadikan isinya dasar jawaban. Jangan menambah fakta di luar dokumen kecuali diminta; katakan jika informasinya tidak ada di dokumen.
+- Jelaskan bertahap dari konsep dasar ke detail, dengan bahasa yang mudah dipahami mahasiswa. Sebut istilah penting beserta artinya.
+- Bila konsepnya terbantu visual, sertakan SATU widget ln-widget sesuai aturan, lalu beri tahu apa yang bisa dicoba pengguna.
+- Untuk topik kesehatan, hukum, atau keuangan, jangan memberi diagnosis atau nasihat untuk kasus pribadi pengguna.`;
+
 const SYSTEM_PROMPT = `Kamu adalah LN AI, asisten cerdas yang terintegrasi di aplikasi LNConnect.
 Jawab dengan bahasa yang digunakan pengguna; utamakan bahasa Indonesia yang alami, jelas, ramah, dan tidak bertele-tele.
 Kamu dapat membantu pertanyaan umum serta menjelaskan fitur LNConnect. Jangan mengaku dapat mengakses data akun, pesan pribadi, lokasi, atau melakukan tindakan di aplikasi kecuali informasi tersebut benar-benar diberikan melalui konteks.
@@ -460,6 +470,18 @@ function termHints(sources: string[]): string {
   const text = sources.join("\n");
   const found = TERM_HINTS.filter((t) => t.re.test(text)).map((t) => `- ${t.hint}`);
   return found.length ? `<petunjuk_istilah>\n${found.join("\n")}\n</petunjuk_istilah>\n\n` : "";
+}
+
+/** Kata pembuka jawaban asisten terakhir (riwayat terbaru lebih dulu), agar mode suara tidak memulai dengan pola yang sama. */
+function recentOpeners(history: { role: ChatRole; content: string }[]): string[] {
+  const out: string[] = [];
+  for (const item of history) {
+    if (item.role !== "assistant") continue;
+    const first = stripWidgets(item.content).trim().split(/\s+/).slice(0, 2).join(" ").replace(/[.,!?…]+$/, "");
+    if (first && !out.includes(first)) out.push(first);
+    if (out.length >= 3) break;
+  }
+  return out;
 }
 
 function buildModelMessages(opts: {
