@@ -21,6 +21,9 @@ import com.lnconnect.app.data.repo.ProofreadHttpException
 import com.lnconnect.app.data.repo.AiRepository
 import com.lnconnect.app.data.repo.AuthRepository
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import java.util.Locale
 import com.lnconnect.app.data.repo.ChatRepository
@@ -93,6 +96,8 @@ data class LnAiUiState(
     val voiceLang: String = "id-ID",
     /** Jika aktif, balasan AI otomatis dibacakan. */
     val autoSpeak: Boolean = false,
+    /** Jika aktif, mengucapkan "Nana" membuka mode suara selama layar LN AI terbuka. */
+    val wakeEnabled: Boolean = false,
     /** Indeks pesan yang sedang dibacakan, -1 jika tidak ada. */
     val speakingIndex: Int = -1,
     /** Sedang memuat percakapan tersimpan dari server. */
@@ -129,15 +134,48 @@ class LnAiViewModel @Inject constructor(
     private val voice = LnAiVoice(context) { _uiState.update { it.copy(speakingIndex = -1) } }
     private val prefs = context.getSharedPreferences("ln_ai", Context.MODE_PRIVATE)
     private var sendJob: Job? = null
+
+    /** Mode suara Nana (mendengar -> LN AI -> dibacakan ElevenLabs -> mendengar lagi). */
+    val voiceMode = LnAiVoiceMode(
+        context = context,
+        fallbackVoice = voice,
+        repository = repository,
+        languageTag = { _uiState.value.voiceLang },
+        onSubmit = { text -> sendMessage(text, spoken = true) },
+        onInterrupt = { if (_uiState.value.isSending) stopGenerating(silent = true) }
+    )
+
+    /** True saat mode suara terbuka tetapi dijeda (mis. lama tidak ada yang bicara): "Nana" bisa membangunkannya. */
+    val voicePaused: StateFlow<Boolean> = voiceMode.state
+        .map { it.active && it.phase == VoicePhase.Paused }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** Pendengar kata panggil "Nana" (aktif hanya saat layar LN AI terbuka dan diizinkan pengguna). */
+    private val wakeWord = LnAiWakeWord(
+        context = context,
+        languageTag = { _uiState.value.voiceLang },
+        onWake = { rest ->
+            stopSpeaking()
+            voiceMode.onWake(rest)
+        },
+        onProblem = { message ->
+            prefs.edit().putBoolean(KEY_WAKE_WORD, false).apply()
+            _uiState.update { it.copy(wakeEnabled = false, notice = message) }
+        }
+    )
     /** Teks lengkap PDF yang sedang dipelajari; hanya potongan relevan yang dikirim ke server. */
     private var studyText: String? = null
 
     init {
         // Buka kembali percakapan terakhir agar sesi tidak hilang saat keluar lalu masuk lagi.
+        _uiState.update { it.copy(wakeEnabled = prefs.getBoolean(KEY_WAKE_WORD, false)) }
         prefs.getString(KEY_LAST_CONVERSATION, null)?.let { openConversation(it) }
     }
 
     override fun onCleared() {
+        wakeWord.stop()
+        voiceMode.release()
         voice.shutdown()
         super.onCleared()
     }
@@ -152,7 +190,7 @@ class LnAiViewModel @Inject constructor(
     /** Daftar chat untuk pilihan tujuan tombol "Kirim ke chat". */
     val chats = chatRepository.activeChatsFlow
 
-    fun sendMessage(rawMessage: String, imageUri: Uri? = null) {
+    fun sendMessage(rawMessage: String, imageUri: Uri? = null, spoken: Boolean = false) {
         val typed = rawMessage.trim()
         val message = if (typed.isEmpty() && imageUri != null) "Jelaskan gambar ini." else typed
         val current = _uiState.value
@@ -213,7 +251,7 @@ class LnAiViewModel @Inject constructor(
             var received = false
             var streamError: Exception? = null
             try {
-                repository.streamMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto)
+                repository.streamMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken)
                     .collect { event -> received = true; handleStreamEvent(event) }
             } catch (e: CancellationException) {
                 throw e
@@ -226,7 +264,7 @@ class LnAiViewModel @Inject constructor(
             if (canFallback) {
                 // Cadangan: server lama / koneksi streaming gagal sebelum ada data -> coba cara biasa sekali.
                 _uiState.update { it.copy(steps = listOf(LnAiStep("retry", "Koneksi lambat, mencoba lagi...", null, false))) }
-                repository.sendMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto)
+                repository.sendMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken)
                     .also { ensureActive() }
                     .onSuccess { response -> finishAnswer(response.answer, response.conversationId, response.cards, response.createdAt) }
                     .onFailure { error -> failSending(error.message) }
@@ -247,6 +285,7 @@ class LnAiViewModel @Inject constructor(
             } }
             is AiStreamEvent.Cards -> { flushDelta(); _uiState.update { it.copy(streamingCards = it.streamingCards + event.cards) } }
             is AiStreamEvent.Delta -> {
+                if (voiceMode.isOpen) voiceMode.onDelta(event.text)
                 // Gabungkan potongan kecil agar tampilan tidak dihitung ulang puluhan kali per detik.
                 deltaBuffer.append(event.text)
                 if (SystemClock.uptimeMillis() - lastDeltaFlush >= 60L) flushDelta()
@@ -286,10 +325,12 @@ class LnAiViewModel @Inject constructor(
                 steps = emptyList(), streamingText = "", streamingCards = emptyList()
             )
         }
-        if (_uiState.value.autoSpeak) speakText(LnAiRich.plainText(answer), _uiState.value.messages.lastIndex)
+        if (voiceMode.isOpen) voiceMode.onAnswerDone(LnAiRich.plainText(answer))
+        else if (_uiState.value.autoSpeak) speakText(LnAiRich.plainText(answer), _uiState.value.messages.lastIndex)
     }
 
     private fun failSending(message: String?) {
+        if (voiceMode.isOpen) voiceMode.onTurnError(message)
         _uiState.update {
             it.copy(
                 isSending = false, progress = null, steps = emptyList(), streamingText = "", streamingCards = emptyList(),
@@ -338,7 +379,7 @@ class LnAiViewModel @Inject constructor(
     fun clearReply() { _uiState.update { it.copy(replyTarget = null) } }
 
     /** Hentikan permintaan yang sedang berjalan (tombol Stop). Pesan yang sudah dikirim tetap tampil. */
-    fun stopGenerating() {
+    fun stopGenerating(silent: Boolean = false) {
         sendJob?.cancel()
         sendJob = null
         flushDelta()
@@ -346,7 +387,7 @@ class LnAiViewModel @Inject constructor(
             val partial = lnAiStreamingDisplay(st.streamingText)
             st.copy(
                 messages = if (partial.isNotEmpty()) st.messages + LnAiMessage("assistant", partial, cards = st.streamingCards) else st.messages,
-                isSending = false, isGeneratingImage = false, progress = null, notice = "Dihentikan",
+                isSending = false, isGeneratingImage = false, progress = null, notice = if (silent) null else "Dihentikan",
                 steps = emptyList(), streamingText = "", streamingCards = emptyList()
             )
         }
@@ -637,6 +678,28 @@ class LnAiViewModel @Inject constructor(
         }
     }
 
+    /** Buka mode suara layar penuh. Izin mikrofon harus sudah diberikan oleh pemanggil. */
+    fun startVoiceMode() {
+        stopSpeaking()
+        voiceMode.start()
+    }
+
+    fun stopVoiceMode() = voiceMode.stop()
+
+    /** Nyalakan/matikan panggilan "Nana". Izin mikrofon harus sudah diberikan saat menyalakan. */
+    fun setWakeWordEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WAKE_WORD, enabled).apply()
+        _uiState.update { it.copy(wakeEnabled = enabled) }
+        if (!enabled) wakeWord.stop()
+    }
+
+    /** Mulai mendengar "Nana" (dipanggil layar saat kondisinya cocok). */
+    fun startWakeWord() {
+        if (_uiState.value.wakeEnabled) wakeWord.start()
+    }
+
+    fun stopWakeWord() = wakeWord.stop()
+
     fun stopSpeaking() {
         voice.stop()
         _uiState.update { it.copy(speakingIndex = -1) }
@@ -673,12 +736,13 @@ class LnAiViewModel @Inject constructor(
         voice.stop()
         prefs.edit().remove(KEY_LAST_CONVERSATION).apply()
         studyText = null
-        _uiState.update { LnAiUiState(voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, conversations = it.conversations) }
+        _uiState.update { LnAiUiState(voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, wakeEnabled = it.wakeEnabled, conversations = it.conversations) }
     }
     fun clearError() { _uiState.value = _uiState.value.copy(error = null) }
     fun clearNotice() { _uiState.value = _uiState.value.copy(notice = null) }
 
     private companion object {
         const val KEY_LAST_CONVERSATION = "last_conversation_id"
+        const val KEY_WAKE_WORD = "wake_word_enabled"
     }
 }

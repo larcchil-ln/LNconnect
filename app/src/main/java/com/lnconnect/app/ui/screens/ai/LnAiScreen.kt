@@ -1,8 +1,10 @@
 package com.lnconnect.app.ui.screens.ai
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.speech.RecognizerIntent
 import android.widget.Toast
@@ -10,7 +12,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -104,6 +110,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -135,6 +142,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.lnconnect.app.data.api.AiConversationDto
@@ -213,6 +221,40 @@ fun LnAiScreen(
         }
         try { micLauncher.launch(intent) } catch (e: ActivityNotFoundException) {
             Toast.makeText(context, "Pengenalan suara tidak tersedia di HP ini.", Toast.LENGTH_LONG).show()
+        }
+    }
+    val voiceOpen by viewModel.voiceMode.open.collectAsStateWithLifecycle()
+    val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.startVoiceMode()
+        else Toast.makeText(context, "Izin mikrofon diperlukan untuk mode suara.", Toast.LENGTH_LONG).show()
+    }
+    fun openVoiceMode() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) viewModel.startVoiceMode()
+        else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    // ---- Panggilan "Nana": mendengar hanya saat layar ini terlihat, tidak sedang di mode suara aktif, dan AI tidak sedang bicara.
+    val voicePaused by viewModel.voicePaused.collectAsStateWithLifecycle()
+    var screenResumed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        screenResumed = true
+        onPauseOrDispose { screenResumed = false }
+    }
+    val shouldListenForNana = state.wakeEnabled && screenResumed && (!voiceOpen || voicePaused) && state.speakingIndex < 0
+    LaunchedEffect(shouldListenForNana) {
+        if (shouldListenForNana) viewModel.startWakeWord() else viewModel.stopWakeWord()
+    }
+    DisposableEffect(Unit) { onDispose { viewModel.stopWakeWord() } }
+    val wakePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.setWakeWordEnabled(true)
+        else Toast.makeText(context, "Izin mikrofon diperlukan untuk memanggil Nana.", Toast.LENGTH_LONG).show()
+    }
+    fun toggleWakeWord() {
+        when {
+            state.wakeEnabled -> viewModel.setWakeWordEnabled(false)
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ->
+                viewModel.setWakeWordEnabled(true)
+            else -> wakePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
     var pendingExport by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -296,6 +338,14 @@ fun LnAiScreen(
                         DropdownMenuItem(
                             text = { Text(if (state.autoSpeak) "✓ Balas dengan suara" else "Balas dengan suara") },
                             onClick = { viewModel.toggleAutoSpeak() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (state.wakeEnabled) "✓ Panggil dengan \"Hei Nana\"" else "Panggil dengan \"Hei Nana\"") },
+                            onClick = { menuOpen = false; toggleWakeWord() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Dikte suara (isi kolom ketik)") },
+                            onClick = { menuOpen = false; startMic() }
                         )
                         Text(
                             "Bahasa suara",
@@ -724,7 +774,7 @@ fun LnAiScreen(
                                 onClick = {
                                     when {
                                         showStop -> viewModel.stopGenerating()
-                                        showMic -> startMic()
+                                        showMic -> openVoiceMode()
                                         imageMode -> { viewModel.generateImage(prompt); prompt = "" }
                                         else -> {
                                             viewModel.sendMessage(prompt, pendingImage)
@@ -740,7 +790,7 @@ fun LnAiScreen(
                             ) {
                                 when {
                                     showStop -> Icon(Icons.Rounded.Stop, contentDescription = "Hentikan", tint = Color.White)
-                                    showMic -> Icon(Icons.Rounded.Mic, contentDescription = "Bicara", tint = Color.White)
+                                    showMic -> Icon(Icons.Rounded.Mic, contentDescription = "Mode suara", tint = Color.White)
                                     else -> Icon(Icons.Rounded.ArrowUpward, contentDescription = "Kirim", tint = Color.White)
                                 }
                             }
@@ -755,6 +805,14 @@ fun LnAiScreen(
                     style = MaterialTheme.typography.labelSmall
                 )
             }
+        }
+        AnimatedVisibility(visible = voiceOpen, enter = fadeIn(), exit = fadeOut()) {
+            LnAiVoiceModeScreen(
+                controller = viewModel.voiceMode,
+                languageLabel = LnAiVoiceLanguages.firstOrNull { it.first == state.voiceLang }?.second ?: "Indonesia",
+                wakeHint = state.wakeEnabled,
+                onClose = { viewModel.stopVoiceMode() }
+            )
         }
     }
 

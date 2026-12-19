@@ -21,7 +21,9 @@ data class AiChatRequest(
     @SerialName("doc_name") val docName: String? = null,
     @SerialName("doc_context") val docContext: String? = null,
     /** Pesan yang sedang dibalas (swipe/reply); dikirim sebagai konteks ke LN AI. */
-    @SerialName("reply_to") val replyTo: AiReplyDto? = null
+    @SerialName("reply_to") val replyTo: AiReplyDto? = null,
+    /** Mode suara (Nana): server menjawab singkat tanpa markdown karena jawaban akan dibacakan. */
+    val voice: Boolean? = null
 )
 @Serializable
 data class AiReplyDto(val role: String, val text: String)
@@ -71,6 +73,10 @@ data class AiMessagesResponse(val messages: List<AiMessageDto> = emptyList())
 @Serializable
 data class AiTruncateRequest(@SerialName("from_created_at") val fromCreatedAt: Long)
 
+/** Permintaan suara ElevenLabs lewat worker: satu kalimat per permintaan, balasan berupa audio MP3. */
+@Serializable
+data class AiTtsRequest(val text: String, val lang: String? = null)
+
 @Serializable
 data class AiImageRequest(val prompt: String)
 @Serializable
@@ -96,6 +102,9 @@ interface AiApi {
     suspend fun ask(@Body request: AiAskRequest): Response<AiAskResponse>
     @POST("api/ai/proofread")
     suspend fun proofread(@Body request: AiProofreadRequest): Response<AiProofreadResponse>
+    @Streaming
+    @POST("api/ai/tts")
+    suspend fun speak(@Body request: AiTtsRequest): Response<ResponseBody>
     @POST("api/ai/image")
     suspend fun generateImage(@Body request: AiImageRequest): Response<AiImageResponse>
     @POST("api/ai/chat")

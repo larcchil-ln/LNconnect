@@ -80,6 +80,27 @@ class LnAiVoice(context: Context, private val onSpeakingEnded: () -> Unit) {
 
     fun stop() { tts?.stop() }
 
+    /**
+     * Bacakan [text] lalu tunggu sampai selesai (dipakai mode suara sebagai cadangan bila ElevenLabs gagal).
+     * Return false jika mesin/bahasa suara belum tersedia atau terjadi error.
+     */
+    suspend fun speakAwait(text: String, locale: Locale): Boolean {
+        if (!isReady() || !applyLanguage(locale)) return false
+        val engine = tts ?: return false
+        val cleaned = clean(text).take(TextToSpeech.getMaxSpeechInputLength() - 1)
+        if (cleaned.isBlank()) return true
+        return suspendCancellableCoroutine { cont ->
+            val id = "ai_wait_${System.nanoTime()}"
+            fileCallbacks[id] = { ok -> if (cont.isActive) cont.resume(ok) }
+            cont.invokeOnCancellation { fileCallbacks.remove(id); engine.stop() }
+            val r = engine.speak(cleaned, TextToSpeech.QUEUE_ADD, null, id)
+            if (r != TextToSpeech.SUCCESS) {
+                fileCallbacks.remove(id)
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+    }
+
     /** Simpan suara [text] ke [file] (WAV). Teks dipotong sesuai batas mesin suara. */
     suspend fun synthesizeToFile(text: String, locale: Locale, file: File): Boolean {
         if (!isReady() || !applyLanguage(locale)) return false

@@ -14,7 +14,11 @@ import com.lnconnect.app.data.api.AiProofreadResponse
 import com.lnconnect.app.data.api.AiCardDto
 import com.lnconnect.app.data.api.AiReplyDto
 import com.lnconnect.app.data.api.AiTruncateRequest
+import com.lnconnect.app.data.api.AiTtsRequest
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -54,10 +58,11 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
         imageMime: String? = null,
         docName: String? = null,
         docContext: String? = null,
-        replyTo: AiReplyDto? = null
+        replyTo: AiReplyDto? = null,
+        voice: Boolean = false
     ): Result<AiChatResponse> =
         try {
-            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo))
+            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo, voice.takeIf { it }))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body)
             else {
@@ -79,9 +84,10 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
         imageMime: String? = null,
         docName: String? = null,
         docContext: String? = null,
-        replyTo: AiReplyDto? = null
+        replyTo: AiReplyDto? = null,
+        voice: Boolean = false
     ): Flow<AiStreamEvent> = flow {
-        val response = aiApi.sendMessageStream(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo))
+        val response = aiApi.sendMessageStream(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo, voice.takeIf { it }))
         if (!response.isSuccessful) {
             val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
             val detail = Regex("\"message\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
@@ -128,6 +134,29 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
     }.flowOn(Dispatchers.IO)
 
     private fun JsonObject.str(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+
+    /**
+     * Minta suara ElevenLabs (lewat worker) untuk [text] dan simpan sebagai MP3 di [target].
+     * Gagal (mis. 503 = API key belum dipasang, 429 = batas pemakaian) -> Result.failure; pemanggil boleh memakai suara bawaan HP.
+     */
+    suspend fun synthesizeSpeech(text: String, lang: String?, target: File): Result<File> =
+        try {
+            val response = aiApi.speak(AiTtsRequest(text, lang))
+            val body = response.body()
+            if (response.isSuccessful && body != null) {
+                withContext(Dispatchers.IO) {
+                    body.use { b -> target.outputStream().use { out -> b.byteStream().copyTo(out) } }
+                }
+                if (target.length() > 0L) Result.success(target)
+                else { target.delete(); Result.failure(IOException("Audio kosong.")) }
+            } else {
+                val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
+                val message = Regex("\"message\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
+                Result.failure(IOException(message ?: "Suara gagal dibuat (${response.code()})."))
+            }
+        } catch (error: CancellationException) {
+            target.delete(); throw error
+        } catch (error: Exception) { target.delete(); Result.failure(error) }
 
     /** Tanya LN AI tentang satu pesan di chat (tanpa menyimpan riwayat). */
     suspend fun ask(question: String, mode: String, instruction: String?, context: List<String>): Result<AiAskResponse> =

@@ -45,6 +45,7 @@ npx wrangler secret put JWT_SECRET
 - Fase 5 (WebRTC TURN): `npx wrangler secret put TURN_KEY_ID` dan `TURN_API_TOKEN`
 - Fase 6 (FCM Push): `npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON`
 - LN AI data real-time berita/info umum (Tavily): `npx wrangler secret put TAVILY_API_KEY` (opsional; cuaca via Open-Meteo tidak butuh key)
+- LN AI mode suara Nana (ElevenLabs): `npx wrangler secret put ELEVENLABS_API_KEY`. Opsional ganti suara: tambah variabel `ELEVENLABS_VOICE_ID` (Settings → Variables) berisi voice ID dari ElevenLabs. Tanpa key, mode suara tetap jalan memakai suara bawaan HP.
 
 ## Langkah 6 — Deploy Worker
 ```bash
