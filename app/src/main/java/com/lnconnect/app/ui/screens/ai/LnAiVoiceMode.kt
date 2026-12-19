@@ -764,7 +764,7 @@ class LnAiVoiceMode(
     private companion object {
         const val PHRASE_DIR = "ln_voice_ack"
         const val PHRASE_TTL_MS = 6L * 60 * 60 * 1000
-        const val FILLER_DELAY_MS = 1000L
+        const val FILLER_DELAY_MS = 2500L
         val TOKEN = Regex("[\\p{L}\\p{N}]+")
         /** Kata yang langsung dianggap menyela, bahkan bila hanya satu kata. */
         val STOP_WORDS = setOf("stop", "berhenti", "tunggu", "bentar", "sebentar", "cukup", "diam", "nana", "wait", "hold")

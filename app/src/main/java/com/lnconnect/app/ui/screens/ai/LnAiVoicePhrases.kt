@@ -15,7 +15,7 @@ object LnAiVoicePhrases {
     }
 
     fun fillers(languageTag: String): List<String> = when (base(languageTag)) {
-        "id" -> listOf("Hmm, bentar ya.", "Oke, sebentar ya.", "Hmm, coba aku pikir dulu.", "Oke, coba aku lihat dulu.")
+        "id" -> listOf("Hmm.", "Bentar ya.", "Coba aku cek dulu.")
         "en" -> listOf("Hmm, one sec.", "Okay, let me think.", "Let me check that.")
         else -> emptyList()
     }

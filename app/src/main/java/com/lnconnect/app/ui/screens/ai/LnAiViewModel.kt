@@ -31,6 +31,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -592,16 +594,30 @@ class LnAiViewModel @Inject constructor(
         val out = StringBuilder()
         var changed = 0; var skipped = 0; var failed = 0; var limitHit = false
 
+        // Koreksi beberapa bagian sekaligus (paralel) supaya dokumen panjang jauh lebih cepat selesai.
+        val results = arrayOfNulls<Result<com.lnconnect.app.data.api.AiProofreadResponse>>(chunks.size)
+        for (batch in chunks.indices.chunked(PROOFREAD_PARALLEL)) {
+            if (limitHit) break
+            _uiState.value = _uiState.value.copy(
+                progress = "Mengoreksi bagian ${batch.first() + 1}-${batch.last() + 1} dari ${chunks.size}..."
+            )
+            val jobs = batch.map { idx ->
+                async {
+                    var r = repository.proofread(chunks[idx])
+                    val e = r.exceptionOrNull()
+                    if (e != null && !(e is ProofreadHttpException && e.code == 429)) r = repository.proofread(chunks[idx]) // coba ulang sekali
+                    idx to r
+                }
+            }
+            jobs.awaitAll().forEach { (idx, r) -> results[idx] = r }
+            ensureActive()
+            if (batch.any { (results[it]?.exceptionOrNull() as? ProofreadHttpException)?.code == 429 }) limitHit = true
+        }
+
         for ((i, chunk) in chunks.withIndex()) {
             if (out.isNotEmpty()) out.append("\n\n")
-            if (limitHit) { out.append(chunk); continue }
-            _uiState.value = _uiState.value.copy(progress = "Mengoreksi bagian ${i + 1} dari ${chunks.size}...")
-            var result = repository.proofread(chunk)
-            val firstError = result.exceptionOrNull()
-            if (firstError != null && !(firstError is ProofreadHttpException && firstError.code == 429)) {
-                result = repository.proofread(chunk) // coba ulang sekali
-            }
-            ensureActive()
+            val result = results[i]
+            if (result == null) { out.append(chunk); continue } // belum diproses (batas pemakaian tercapai)
             val response = result.getOrNull()
             val error = result.exceptionOrNull()
             when {
@@ -610,7 +626,7 @@ class LnAiViewModel @Inject constructor(
                     if (response.skipped) skipped++ else if (response.corrected.trim() != chunk.trim()) changed++
                 }
                 error is ProofreadHttpException && error.code == 429 -> {
-                    limitHit = true; out.append(chunk)
+                    out.append(chunk)
                     if (i == 0) { failProofread(error.message ?: "Batas pemakaian tercapai."); return }
                 }
                 else -> { failed++; out.append(chunk) }
@@ -763,5 +779,7 @@ class LnAiViewModel @Inject constructor(
         const val KEY_LAST_CONVERSATION = "last_conversation_id"
         const val KEY_WAKE_WORD = "wake_word_enabled"
         const val KEY_BARGE_IN = "voice_barge_in_enabled"
+        /** Jumlah bagian dokumen yang dikoreksi bersamaan. */
+        const val PROOFREAD_PARALLEL = 3
     }
 }
