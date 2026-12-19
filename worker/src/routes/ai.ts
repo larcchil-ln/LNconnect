@@ -168,6 +168,50 @@ async function loadChatHistory(env: Env, userId: string, requestedId: string | u
   return { conversationId, isNewConversation, history: (rows.results ?? []).slice() };
 }
 
+const DAY_WORDS = ["hari ini", "besok", "lusa"];
+
+/**
+ * Pemahaman cerdas pertanyaan cuaca: minta model mengurai kota & hari dari bahasa sehari-hari
+ * (mis. "kota Batu,malang besok", "kalau di Surabaya?", "bawa payung gak besok di Bandung?").
+ * Dipakai hanya bila pola biasa gagal menemukan kota. Gagal/timeout -> null (alur lama tetap jalan).
+ */
+async function smartWeatherQuery(
+  env: Env, message: string, history: { role: ChatRole; content: string }[]
+): Promise<{ location: string; day: number | null } | null> {
+  const recent = history.slice(0, 4).reverse()
+    .map((m) => `${m.role === "user" ? "Pengguna" : "LN AI"}: ${oneLine(m.content, 160)}`).join("\n");
+  const system =
+    "Kamu pengurai pertanyaan cuaca. Balas HANYA satu objek JSON tanpa teks lain: " +
+    '{"cuaca": true|false, "lokasi": string|null, "hari": 0|1|2|null}.\n' +
+    "- cuaca: true bila pesan terbaru menanyakan cuaca/hujan/suhu/perlu payung (termasuk lanjutan seperti \"kalau besok?\" atau \"kalau di Surabaya?\" setelah membahas cuaca).\n" +
+    '- lokasi: kota/kabupaten yang dimaksud, tanpa kata "kota"/"kabupaten", tulis spesifik dengan wilayah induk bila disebut, contoh "Batu, Malang". Bila pesan terbaru tidak menyebut lokasi tetapi percakapan sebelumnya menyebutnya, pakai lokasi itu. Jangan menebak lokasi yang tidak pernah disebut: isi null.\n' +
+    "- hari: 0 = hari ini/sekarang/nanti, 1 = besok, 2 = lusa, null bila tidak jelas.";
+  try {
+    const ai = env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
+    const result = await Promise.race([
+      ai.run(AI_MODEL, {
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: `Percakapan sebelumnya:\n${recent || "(kosong)"}\n\nPesan terbaru: ${oneLine(message, 300)}` }
+        ],
+        max_tokens: 700, temperature: 0
+      }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 7000))
+    ]);
+    const json = extractAnswer(result).match(/\{[\s\S]*\}/);
+    if (!json) return null;
+    const parsed = JSON.parse(json[0]) as { cuaca?: unknown; lokasi?: unknown; hari?: unknown };
+    if (parsed.cuaca !== true || typeof parsed.lokasi !== "string") return null;
+    const location = parsed.lokasi.replace(/[<>"\r\n]/g, " ").replace(/^\s*(kota|kabupaten|kab\.?)\s+/i, "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (location.length < 2) return null;
+    const day = typeof parsed.hari === "number" && parsed.hari >= 0 && parsed.hari <= 2 ? Math.trunc(parsed.hari) : null;
+    return { location, day };
+  } catch (error) {
+    console.error("LN AI weather parse failed:", error instanceof Error ? error.message : "unknown");
+    return null;
+  }
+}
+
 const LAST_LOCATION_TTL = 60 * 60 * 24 * 30;
 
 /**
@@ -180,6 +224,18 @@ async function resolveLiveText(
 ): Promise<{ text: string; note: string | null }> {
   const kvKey = `ai:lastloc:${userId}`;
   const intent = detectIntent(message);
+  const saveLocation = async (loc: string) => {
+    try { await env.RATE_LIMIT_KV.put(kvKey, loc, { expirationTtl: LAST_LOCATION_TTL }); } catch { /* abaikan */ }
+  };
+  // Biarkan model memahami kalimat bebas -> ubah jadi kalimat baku yang pasti terbaca oleh detectIntent.
+  const understood = async (): Promise<{ text: string; note: null } | null> => {
+    const q = await smartWeatherQuery(env, message, history);
+    if (!q) return null;
+    await saveLocation(q.location);
+    const day = q.day !== null ? DAY_WORDS[q.day] : "";
+    return { text: `cuaca ${day} di ${q.location}`.replace(/\s+/g, " "), note: null };
+  };
+
   if (!intent) {
     // history[0] = pesan terbaru (urutan DESC): balasan AI yang menanyakan kota, history[1] = pertanyaan cuaca pengguna.
     const lastAi = history[0], lastUser = history[1];
@@ -187,19 +243,27 @@ async function resolveLiveText(
     if (askedCity && lastUser?.role === "user" && detectIntent(lastUser.content)?.kind === "weather" && message.length <= 60) {
       const city = message.replace(/^(di|ke|untuk)\s+/i, "").replace(/[?.!]+$/, "").trim();
       if (city) {
-        try { await env.RATE_LIMIT_KV.put(kvKey, city, { expirationTtl: LAST_LOCATION_TTL }); } catch { /* abaikan */ }
+        await saveLocation(city);
         return { text: `cuaca hari ini di ${city}`, note: null };
       }
+    }
+    // Pertanyaan lanjutan singkat setelah jawaban cuaca: "kalau besok?", "terus di Surabaya?"
+    if (lastAi?.role === "assistant" && /Open-Meteo/.test(lastAi.content) && message.length <= 80) {
+      const followUp = await understood();
+      if (followUp) return followUp;
     }
     return { text: message, note: null };
   }
   if (intent.kind !== "weather") return { text: message, note: null };
   if (intent.location) {
-    try { await env.RATE_LIMIT_KV.put(kvKey, intent.location, { expirationTtl: LAST_LOCATION_TTL }); } catch { /* abaikan */ }
+    await saveLocation(intent.location);
     return { text: message, note: null };
   }
+  // Kota tidak terbaca oleh pola biasa -> minta model memahami maksud pengguna.
+  const smart = await understood();
+  if (smart) return smart;
   try {
-    const last = await env.RATE_LIMIT_KV.get(kvKey);
+    const last = (await env.RATE_LIMIT_KV.get(kvKey))?.replace(/^\s*kota\s+/i, "").trim();
     if (last) return { text: `${message} di ${last}`, note: last };
   } catch { /* abaikan */ }
   return { text: message, note: null };
@@ -433,7 +497,7 @@ aiRoutes.post("/ai/chat/stream", async (c) => {
         const intent = detectIntent(liveInfo.text);
         if (intent) {
           const label = intent.kind === "weather"
-            ? `Mencari cuaca${intent.location ? ` di ${intent.location}` : liveInfo.note ? ` di ${liveInfo.note}` : ""}`
+            ? `Mencari cuaca${intent.location ? ` di ${intent.location}` : liveInfo.note ? ` di ${liveInfo.note} (lokasi terakhir)` : ""}`
             : intent.news ? "Mencari berita terbaru" : "Mencari informasi di web";
           await step("search", label, "active");
           live = await liveContextFor(env, userId, liveInfo.text);
