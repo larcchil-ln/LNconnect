@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -40,6 +47,8 @@ import com.lnconnect.app.ui.components.BrandCurveHeader
 import com.lnconnect.app.ui.components.LightStatusBarIcons
 import com.lnconnect.app.ui.components.LNConnectLogo
 import com.lnconnect.app.ui.theme.LNTheme
+import com.lnconnect.app.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.delay
 
 /**
  * Layar sambutan setelah splash: logo + nama + tagline LNConnect,
@@ -76,6 +85,24 @@ fun WelcomeScreen(
         }
     }
 
+    // Logo muncul besar lalu mengecil mulus ke ukuran normal. Teks ikut bergeser ke posisi akhir
+    // dari satu nilai animasi yang sama, jadi keduanya selalu sinkron dan tidak saling menimpa.
+    val logoSize = 168.dp
+    val startScale = 1.5f
+    val reducedMotion = rememberReducedMotion()
+    val settle = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reducedMotion) {
+            delay(250)
+            settle.animateTo(1f, tween(durationMillis = 1100, easing = FastOutSlowInEasing))
+        }
+    }
+    val logoScale = startScale - (startScale - 1f) * settle.value
+    // Tinggi ekstra logo di bawah titik tengahnya = teks perlu "mundur" sejauh ini saat logo masih besar.
+    val textShiftPx = with(LocalDensity.current) { (logoSize * (logoScale - 1f) / 2f).toPx() }
+    // Teks muncul pelan seiring logo mengecil.
+    val textAlpha = (0.35f + 0.65f * settle.value).coerceIn(0f, 1f)
+
     LightStatusBarIcons()
     AuroraBackground {
         // Header hijau seperti di Beranda; logo tepat di garis lengkungnya.
@@ -92,26 +119,35 @@ fun WelcomeScreen(
             Spacer(Modifier.weight(0.9f))
 
             LNConnectLogo(
-                size = 168.dp,
+                modifier = Modifier.scale(logoScale),
+                size = logoSize,
                 contentDescriptionText = stringResource(R.string.cd_app_logo)
             )
 
             Spacer(Modifier.height(24.dp))
 
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = colors.textPrimary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.tagline),
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.textSecondary,
-                textAlign = TextAlign.Center
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.graphicsLayer {
+                    translationY = textShiftPx
+                    alpha = textAlpha
+                }
+            ) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = colors.textPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.tagline),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             Spacer(Modifier.weight(1.4f))
 
