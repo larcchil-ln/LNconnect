@@ -33,6 +33,57 @@ const AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 // Model yang bisa membaca gambar (vision) untuk pertanyaan bersama foto.
 const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 
+// Gemini (Google AI Studio) lewat endpoint yang kompatibel dengan format OpenAI: format pesan, gambar (data URI)
+// dan aliran SSE-nya sama dengan yang sudah dibaca extractAnswer/aiTokens.
+const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+const GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
+
+/**
+ * Jalankan model chat: Gemini dulu kalau GEMINI_API_KEY ada, lalu otomatis jatuh ke Workers AI
+ * bila Gemini gagal (kuota habis, key salah, model tidak ada, timeout). Hanya untuk jawaban chat LN AI.
+ */
+async function runChatModel(
+  env: Env,
+  workersModel: string,
+  input: { messages: AiChatMessage[]; max_tokens: number; temperature: number; stream?: boolean }
+): Promise<unknown> {
+  const key = env.GEMINI_API_KEY?.trim();
+  if (key) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20_000); // hanya sampai header balasan; aliran jawaban tidak dipotong
+    try {
+      const res = await fetch(GEMINI_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+        body: JSON.stringify({
+          model: env.GEMINI_MODEL?.trim() || GEMINI_DEFAULT_MODEL,
+          messages: input.messages,
+          max_tokens: input.max_tokens,
+          temperature: input.temperature,
+          stream: input.stream === true
+        }),
+        signal: ctrl.signal
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        if (input.stream) {
+          if (res.body) return res.body;
+        } else {
+          return await res.json();
+        }
+      } else {
+        const detail = (await res.text().catch(() => "")).slice(0, 300);
+        console.error(`Gemini gagal (${res.status}), pakai Workers AI:`, detail);
+      }
+    } catch (error) {
+      clearTimeout(timer);
+      console.error("Gemini error, pakai Workers AI:", error instanceof Error ? error.message : "unknown");
+    }
+  }
+  const ai = env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
+  return ai.run(workersModel, input);
+}
+
 function extractAnswer(result: unknown): string {
   if (typeof result === "string") return result.trim();
   const r = result as any;
@@ -453,11 +504,10 @@ aiRoutes.post("/ai/chat", async (c) => {
 
   let answer = "";
   try {
-    const ai = c.env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
     const studyModel = (c.env as unknown as { AI_STUDY_MODEL?: string }).AI_STUDY_MODEL?.trim() || AI_MODEL;
     const model = hasImage ? VISION_MODEL : studyMode ? studyModel : AI_MODEL;
     for (const maxTokens of studyMode ? [5000, 6000] : [4096, 6000]) {
-      const result = await ai.run(model, { messages, max_tokens: maxTokens, temperature: studyMode ? 0.5 : 0.4 });
+      const result = await runChatModel(c.env, model, { messages, max_tokens: maxTokens, temperature: studyMode ? 0.5 : 0.4 });
       answer = extractAnswer(result);
       if (answer) break;
       console.error("LN AI empty answer, raw:", JSON.stringify(result).slice(0, 500));
@@ -551,7 +601,6 @@ aiRoutes.post("/ai/chat/stream", async (c) => {
         studyMode, history: base.history, modelText: buildModelText(message, docName, docContext, live, replyTo),
         imageBase64: hasImage ? imageBase64 : undefined, imageMime, hasReply: !!replyTo, voice: voiceMode
       });
-      const ai = env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
       const studyModel = (env as unknown as { AI_STUDY_MODEL?: string }).AI_STUDY_MODEL?.trim() || AI_MODEL;
       const model = hasImage ? VISION_MODEL : studyMode ? studyModel : AI_MODEL;
       const temperature = studyMode ? 0.5 : 0.4;
@@ -561,7 +610,7 @@ aiRoutes.post("/ai/chat/stream", async (c) => {
       let sent = 0;
       let writing = false;
       try {
-        const result = await ai.run(model, { messages, max_tokens: studyMode ? 5000 : 4096, temperature, stream: true });
+        const result = await runChatModel(env, model, { messages, max_tokens: studyMode ? 5000 : 4096, temperature, stream: true });
         if (result instanceof ReadableStream) {
           for await (const token of aiTokens(result as ReadableStream<Uint8Array>)) {
             if (clientGone) return;
@@ -589,7 +638,7 @@ aiRoutes.post("/ai/chat/stream", async (c) => {
         // Model menghabiskan jatah token untuk menalar -> coba sekali lagi dengan jatah lebih besar (tanpa stream).
         await step("compose", "Mencoba lagi dengan waktu menalar lebih panjang", "active");
         try {
-          const result = await ai.run(model, { messages, max_tokens: 6000, temperature });
+          const result = await runChatModel(env, model, { messages, max_tokens: 6000, temperature });
           answer = visibleAnswer(extractAnswer(result)).trim();
         } catch (error) {
           const detail = error instanceof Error ? error.message : "unknown";
