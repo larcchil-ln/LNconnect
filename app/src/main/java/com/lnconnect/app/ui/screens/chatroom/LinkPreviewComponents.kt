@@ -161,6 +161,10 @@ fun MessageLinkPreviewCard(
                                 .padding(6.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            InlineVideoControl(Icons.AutoMirrored.Rounded.OpenInNew, "Buka di aplikasi", "link_video_open_app") {
+                                playingInline = false
+                                onOpenWebLink(preview.url)
+                            }
                             InlineVideoControl(Icons.Rounded.Fullscreen, "Layar penuh", "link_video_fullscreen") {
                                 playingInline = false
                                 onPlayVideoLink(preview)
@@ -249,6 +253,28 @@ fun MessageLinkPreviewCard(
                         modifier = Modifier.weight(1f)
                     )
                     if (preview.isPlayableVideo) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onOpenWebLink(preview.url) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("link_open_in_app"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Buka di aplikasi",
+                                tint = if (isOutgoing) Color.White.copy(alpha = 0.85f) else colors.primaryEnd,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Buka",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else colors.primaryEnd,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                         Text(
                             text = when (preview.videoPlatform) {
                                 LinkVideoPlatform.YOUTUBE -> "YouTube"

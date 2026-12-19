@@ -960,13 +960,22 @@ fun ChatRoomScreen(
                                             onOpenDocument = viewModel::openDocumentMessage,
                                             onDownloadDocument = viewModel::downloadDocumentMessage,
                                             onOpenWebLink = { url ->
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                        }
-                                                    )
+                                                // Android otomatis membuka aplikasi yang menangani link ini
+                                                // (YouTube, TikTok, Instagram, Vimeo). Jika tidak ada aplikasinya,
+                                                // link dibuka di browser.
+                                                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                                 }
+                                                runCatching { context.startActivity(viewIntent) }
+                                                    .onFailure {
+                                                        runCatching {
+                                                            context.startActivity(
+                                                                Intent.createChooser(viewIntent, "Buka dengan").apply {
+                                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                                }
+                                                            )
+                                                        }
+                                                    }
                                             },
                                             onPlayVideoLink = { preview ->
                                                 activeVideoLinkPreview = preview
