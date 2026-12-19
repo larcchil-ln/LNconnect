@@ -1374,44 +1374,74 @@ chatRoutes.post("/messages/delivered", async (c) => {
   }
 
   const nowMs = Date.now();
-  const updatedSenders = new Map<string, { chatId: string; messageIds: string[] }>();
+  // Per chat: pesan terbaru yang baru saja diterima. Semua pesan lebih lama dari lawan bicara
+  // otomatis ikut "delivered" (kalau pesan baru sudah sampai, yang lama pasti sudah sampai).
+  const newestPerChat = new Map<string, number>();
 
   for (const msgId of parsed.data.message_ids) {
     const msg = await c.env.DB.prepare(
-      `SELECT m.id, m.chat_id, m.sender_id
+      `SELECT m.id, m.chat_id, m.sender_id, m.created_at
        FROM messages m
        JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = ?
        WHERE m.id = ? AND m.sender_id != ?`
     )
       .bind(userId, msgId, userId)
-      .first<{ id: string; chat_id: string; sender_id: string }>();
+      .first<{ id: string; chat_id: string; sender_id: string; created_at: number }>();
     if (!msg) continue;
-
-    await c.env.DB.prepare(
-      `UPDATE message_receipts
-       SET delivered_at = COALESCE(delivered_at, ?)
-       WHERE message_id = ? AND user_id = ?`
-    )
-      .bind(nowMs, msgId, userId)
-      .run();
-
-    const entry = updatedSenders.get(msg.sender_id) ?? { chatId: msg.chat_id, messageIds: [] };
-    entry.messageIds.push(msgId);
-    updatedSenders.set(msg.sender_id, entry);
+    newestPerChat.set(msg.chat_id, Math.max(newestPerChat.get(msg.chat_id) ?? 0, msg.created_at));
   }
 
-  await Promise.all(
-    Array.from(updatedSenders.entries()).map(([senderId, info]) =>
-      pushToUserHub(c.env, senderId, {
-        type: "receipt",
-        chat_id: info.chatId,
-        message_ids: info.messageIds,
-        status: "delivered",
-        by_user_id: userId,
-        at: nowMs
-      })
+  for (const [chatId, upTo] of newestPerChat) {
+    // Pastikan baris receipt ada (mis. log panggilan atau pesan lama tanpa baris receipt).
+    await c.env.DB.prepare(
+      `INSERT OR IGNORE INTO message_receipts (message_id, user_id)
+       SELECT m.id, ? FROM messages m
+       WHERE m.chat_id = ? AND m.sender_id != ? AND m.created_at <= ?`
     )
-  );
+      .bind(userId, chatId, userId, upTo)
+      .run();
+
+    const pending = await c.env.DB.prepare(
+      `SELECT m.id, m.sender_id
+       FROM messages m
+       JOIN message_receipts mr ON mr.message_id = m.id AND mr.user_id = ?
+       WHERE m.chat_id = ? AND m.sender_id != ? AND m.created_at <= ? AND mr.delivered_at IS NULL`
+    )
+      .bind(userId, chatId, userId, upTo)
+      .all<{ id: string; sender_id: string }>();
+
+    const rows = pending.results ?? [];
+    if (rows.length === 0) continue;
+
+    await c.env.DB.batch(
+      rows.map((row) =>
+        c.env.DB.prepare(
+          `UPDATE message_receipts
+           SET delivered_at = COALESCE(delivered_at, ?)
+           WHERE message_id = ? AND user_id = ?`
+        ).bind(nowMs, row.id, userId)
+      )
+    );
+
+    const bySender = new Map<string, string[]>();
+    for (const row of rows) {
+      const list = bySender.get(row.sender_id) ?? [];
+      list.push(row.id);
+      bySender.set(row.sender_id, list);
+    }
+    await Promise.all(
+      Array.from(bySender.entries()).map(([senderId, ids]) =>
+        pushToUserHub(c.env, senderId, {
+          type: "receipt",
+          chat_id: chatId,
+          message_ids: ids,
+          status: "delivered",
+          by_user_id: userId,
+          at: nowMs
+        })
+      )
+    );
+  }
 
   return c.json({ ok: true });
 });

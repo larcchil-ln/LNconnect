@@ -823,8 +823,9 @@ fun ChatRoomScreen(
                                         if (waitForUpOrCancellation(PointerEventPass.Initial) != null) showEmojiDrawer = false
                                     }
                                 },
+                                // Ekor bubble memakai ~8dp di dalam; 12dp di luar memberi napas ke tepi layar (badan bubble ~20dp dari tepi).
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 itemsIndexed(
                                     items = uiState.messages,

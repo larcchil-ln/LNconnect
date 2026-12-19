@@ -64,6 +64,8 @@ data class ActiveCallState(
     val isIncoming: Boolean,
     val phase: CallPhase,
     val elapsedSec: Long = 0L,
+    /** Waktu (epoch ms) saat panggilan tersambung. Sumber tunggal untuk timer di app dan notifikasi. */
+    val connectedAtMs: Long = 0L,
     val isMuted: Boolean = false,
     val isCameraEnabled: Boolean = false,
     val isFrontCamera: Boolean = true,
@@ -543,12 +545,22 @@ class CallManager @Inject constructor(
             onIceConnected = {
                 scope.launch {
                     audioController.stopTones()
+                    var firstConnect = false
                     _activeCall.update { state ->
                         if (state != null && state.callId == callId && state.phase != CallPhase.ENDED) {
-                            state.copy(phase = CallPhase.CONNECTED)
+                            if (state.connectedAtMs == 0L) {
+                                firstConnect = true
+                                state.copy(phase = CallPhase.CONNECTED, connectedAtMs = System.currentTimeMillis(), elapsedSec = 0L)
+                            } else {
+                                state.copy(phase = CallPhase.CONNECTED)
+                            }
                         } else state
                     }
                     startDurationTicker()
+                    // Perbarui notifikasi supaya stopwatch-nya mulai dari detik yang sama dengan timer di app.
+                    if (firstConnect) {
+                        _activeCall.value?.let { startOngoingFgs(it.peerName, it.kind == "video") }
+                    }
                     // Samakan status kamera dengan lawan bicara (mis. izin kamera ditolak).
                     val state = _activeCall.value
                     if (state != null && state.kind == "video") {
@@ -589,10 +601,12 @@ class CallManager @Inject constructor(
         if (timerJob?.isActive == true) return
         timerJob = scope.launch {
             while (isActive) {
-                delay(1_000)
+                delay(250)
+                // Dihitung dari jam dinding (bukan +1 per tick) agar tidak melenceng dan selalu sama dengan notifikasi.
                 _activeCall.update { state ->
-                    if (state != null && state.phase == CallPhase.CONNECTED) {
-                        state.copy(elapsedSec = state.elapsedSec + 1L)
+                    if (state != null && state.connectedAtMs > 0L && state.phase != CallPhase.ENDED) {
+                        val sec = ((System.currentTimeMillis() - state.connectedAtMs) / 1000L).coerceAtLeast(0L)
+                        if (sec != state.elapsedSec) state.copy(elapsedSec = sec) else state
                     } else state
                 }
             }
@@ -675,6 +689,7 @@ class CallManager @Inject constructor(
             action = CallForegroundService.ACTION_START_ONGOING
             putExtra(CallForegroundService.EXTRA_PEER_NAME, peerName)
             putExtra(CallForegroundService.EXTRA_IS_VIDEO, isVideo)
+            putExtra(CallForegroundService.EXTRA_CONNECTED_AT, _activeCall.value?.connectedAtMs ?: 0L)
         }
         runCatching {
             ContextCompat.startForegroundService(context, intent)

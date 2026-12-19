@@ -6,14 +6,26 @@ import type { Env } from "../types";
 interface HubAttachment {
   userId: string;
   sessionId: string;
+  lastActive?: number;
 }
 
+// Klien kirim ping tiap ~24 dtk. Socket yang diam lebih lama dari ini dianggap mati (zombie).
+const STALE_SOCKET_MS = 90_000;
+
 export class UserHub extends DurableObject<Env> {
+  private liveSockets(): WebSocket[] {
+    const now = Date.now();
+    return this.ctx.getWebSockets().filter((ws) => {
+      const att = ws.deserializeAttachment() as HubAttachment | null;
+      return now - (att?.lastActive ?? 0) < STALE_SOCKET_MS;
+    });
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === "/status") {
-      return Response.json({ online: this.ctx.getWebSockets().length > 0 });
+      return Response.json({ online: this.liveSockets().length > 0 });
     }
 
     if (url.pathname === "/push" && request.method === "POST") {
@@ -44,7 +56,7 @@ export class UserHub extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server, [userId, sessionId]);
-    server.serializeAttachment({ userId, sessionId } satisfies HubAttachment);
+    server.serializeAttachment({ userId, sessionId, lastActive: Date.now() } satisfies HubAttachment);
 
     const nowSec = Math.floor(Date.now() / 1000);
     await this.env.DB.prepare("UPDATE users SET last_seen = ? WHERE id = ?")
@@ -57,6 +69,8 @@ export class UserHub extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const current = ws.deserializeAttachment() as HubAttachment | null;
+    if (current) ws.serializeAttachment({ ...current, lastActive: Date.now() } satisfies HubAttachment);
     if (typeof message !== "string") return;
     if (message === "ping") {
       ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));

@@ -16,10 +16,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -73,7 +75,8 @@ fun UserAvatar(
     avatarKey: String? = null,
     size: Dp = 48.dp,
     isOnline: Boolean = false,
-    showOnlineDot: Boolean = true
+    showOnlineDot: Boolean = true,
+    onClick: (() -> Unit)? = null
 ) {
     val colors = LNTheme.colors
     val context = LocalContext.current
@@ -85,6 +88,7 @@ fun UserAvatar(
             modifier = Modifier
                 .matchParentSize()
                 .clip(CircleShape)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .background(Brush.linearGradient(listOf(palette.first, palette.second)))
                 .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
             contentAlignment = Alignment.Center
@@ -112,14 +116,17 @@ fun UserAvatar(
             visible = showOnlineDot && isOnline,
             enter = scaleIn(AppMotion.snappySpring()) + fadeIn(tween(150)),
             exit = scaleOut(AppMotion.snappySpring()) + fadeOut(tween(120)),
-            modifier = Modifier.align(Alignment.BottomEnd)
+            // Titik digeser sedikit ke luar tepi lingkaran supaya tampak menempel di sudut (gaya WhatsApp), bukan tenggelam di dalam foto.
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .offset(x = 1.dp, y = 1.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size((size.value * 0.28f).dp.coerceIn(10.dp, 15.dp))
-                    .clip(CircleShape)
-                    .background(colors.online)
-                    .border(2.dp, colors.surface, CircleShape)
+                    .size((size.value * 0.27f).dp.coerceIn(11.dp, 15.dp))
+                    .background(colors.surface, CircleShape)
+                    .padding(2.dp)
+                    .background(colors.online, CircleShape)
             )
         }
     }
@@ -254,9 +261,9 @@ object TimeFormatters {
         val ms = if (lastSeenEpochSec < 10_000_000_000L) lastSeenEpochSec * 1000L else lastSeenEpochSec
         val diffMin = ((System.currentTimeMillis() - ms) / 60_000L).coerceAtLeast(0L)
         return when {
-            diffMin < 1L -> "Terakhir dilihat baru saja"
-            diffMin < 60L -> "Terakhir dilihat $diffMin mnt lalu"
-            else -> "Terakhir dilihat ${formatChatListTime(ms)} ${formatBubbleTime(ms)}"
+            diffMin < 1L -> "Dilihat baru saja"
+            diffMin < 60L -> "Dilihat $diffMin mnt lalu"
+            else -> "Dilihat ${formatChatListTime(ms).lowercase()} ${formatBubbleTime(ms)}"
         }
     }
 }

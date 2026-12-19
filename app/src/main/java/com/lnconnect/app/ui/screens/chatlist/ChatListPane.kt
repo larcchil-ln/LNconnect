@@ -928,13 +928,12 @@ private fun SwipeableChatRow(
                         avatarKey = chat.peerAvatarKey,
                         size = 52.dp,
                         isOnline = chat.peerOnline,
+                        onClick = onAvatarClick,
                         modifier = Modifier
                             .sharedElement(
                                 state = rememberSharedContentState(key = "avatar_${chat.id}"),
                                 animatedVisibilityScope = animatedVisibilityScope
                             )
-                            .clip(CircleShape)
-                            .clickable(onClick = onAvatarClick)
                             .testTag("chat_avatar_${chat.id}")
                     )
                 }

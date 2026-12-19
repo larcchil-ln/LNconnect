@@ -546,10 +546,10 @@ fun ChatBubbleContainer(
                 drawContent()
             }
             .padding(
-                start = if (isOutgoing) 14.dp else 20.dp,
-                end = if (isOutgoing) 20.dp else 14.dp,
-                top = 9.dp,
-                bottom = 9.dp
+                start = if (isOutgoing) 14.dp else 22.dp,
+                end = if (isOutgoing) 22.dp else 14.dp,
+                top = 8.dp,
+                bottom = 8.dp
             ),
         content = content
     )

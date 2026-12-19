@@ -50,6 +50,9 @@ class LNConnectFirebaseMessagingService : FirebaseMessagingService() {
                     ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
                 if (inForeground && chatRepository.isChatCurrentlyOpen(chatId)) return
                 val senderId = data["sender_id"] ?: "user"
+                data["message_id"]?.let { msgId ->
+                    serviceScope.launch { chatRepository.markDeliveredFromPush(msgId) }
+                }
                 val senderName = data["sender_name"] ?: "LNConnect"
                 val preview = data["body_preview"] ?: "Pesan baru"
                 val createdAt = data["created_at"]?.toLongOrNull() ?: System.currentTimeMillis()

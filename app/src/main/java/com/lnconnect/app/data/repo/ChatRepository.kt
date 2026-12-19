@@ -1068,6 +1068,11 @@ class ChatRepository @Inject constructor(
         }
     }
 
+    /** Dipanggil saat push pesan diterima (app tertutup): HP penerima sudah menerima pesan = centang dua. */
+    suspend fun markDeliveredFromPush(messageId: String) {
+        runCatching { chatApi.markDelivered(DeliveredRequest(listOf(messageId))) }
+    }
+
     private suspend fun handleReceiptUpdate(event: WsEvent.ReceiptUpdate) {
         val targetStatus = MessageDeliveryStatus.fromApi(event.status)
         chatDao.raiseChatLastMessageStatus(event.messageIds, targetStatus.name, targetStatus.rank)

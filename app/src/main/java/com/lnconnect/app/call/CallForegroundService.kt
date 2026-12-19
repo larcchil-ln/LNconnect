@@ -43,7 +43,8 @@ class CallForegroundService : Service() {
             ACTION_START_ONGOING -> {
                 val peerName = intent.getStringExtra(EXTRA_PEER_NAME) ?: "Panggilan LNConnect"
                 val isVideo = intent.getBooleanExtra(EXTRA_IS_VIDEO, false)
-                val notification = buildOngoingNotification(peerName, isVideo)
+                val connectedAt = intent.getLongExtra(EXTRA_CONNECTED_AT, 0L)
+                val notification = buildOngoingNotification(peerName, isVideo, connectedAt)
 
                 val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
@@ -88,7 +89,7 @@ class CallForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun buildOngoingNotification(peerName: String, isVideo: Boolean): Notification {
+    private fun buildOngoingNotification(peerName: String, isVideo: Boolean, connectedAt: Long): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_CALL_ACTION, "open")
@@ -110,13 +111,29 @@ class CallForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val subtitle = if (isVideo) "Panggilan video berlangsung" else "Panggilan suara berlangsung"
+        val connected = connectedAt > 0L
+        val subtitle = when {
+            !connected -> "Menghubungkan…"
+            isVideo -> "Panggilan video berlangsung"
+            else -> "Panggilan suara berlangsung"
+        }
         return NotificationCompat.Builder(this, CHANNEL_ONGOING)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(peerName)
             .setContentText(subtitle)
             .setOngoing(true)
-            .setUsesChronometer(true)
+            .setOnlyAlertOnce(true)
+            // Stopwatch notifikasi berjalan dari waktu tersambung yang sama dengan timer di app.
+            .apply {
+                if (connected) {
+                    setShowWhen(true)
+                    setWhen(connectedAt)
+                    setUsesChronometer(true)
+                } else {
+                    setShowWhen(false)
+                    setUsesChronometer(false)
+                }
+            }
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(openPending)
             .addAction(0, "Akhiri", hangupPending)
@@ -136,6 +153,7 @@ class CallForegroundService : Service() {
 
         const val EXTRA_PEER_NAME = "extra_peer_name"
         const val EXTRA_IS_VIDEO = "extra_is_video"
+        const val EXTRA_CONNECTED_AT = "extra_connected_at"
         const val EXTRA_CALL_ID = "extra_call_id"
         const val EXTRA_CALL_ACTION = "extra_call_action"
 
