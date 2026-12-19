@@ -13,6 +13,8 @@ export interface Env {
   ELEVENLABS_API_KEY?: string;
   /** ID suara ElevenLabs (opsional). Kosong = suara bawaan di ai.ts. */
   ELEVENLABS_VOICE_ID?: string;
+  /** ID model TTS ElevenLabs (opsional). Kosong = Flash v2.5 bawaan di ai.ts. */
+  ELEVENLABS_MODEL_ID?: string;
   TURN_KEY_ID?: string;
   TURN_API_TOKEN?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
