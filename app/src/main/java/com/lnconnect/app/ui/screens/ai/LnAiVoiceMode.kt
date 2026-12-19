@@ -15,6 +15,7 @@ import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import com.lnconnect.app.data.repo.AiRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -70,7 +71,9 @@ class LnAiVoiceMode(
     private val repository: AiRepository,
     private val languageTag: () -> String,
     private val onSubmit: (String) -> Unit,
-    private val onInterrupt: () -> Unit
+    private val onInterrupt: () -> Unit,
+    /** Apakah pengguna boleh menyela AI dengan suara (tanpa mengetuk orb). */
+    private val bargeInEnabled: () -> Boolean = { true }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -108,17 +111,38 @@ class LnAiVoiceMode(
 
     @Volatile private var lastVizSignalNs = 0L
 
+    // ---------- Respons cepat: sapaan saat dipanggil & kalimat pengisi saat berpikir ----------
+    private var lastAck: String? = null
+    private var lastFiller: String? = null
+    private var phrasesPrefetchedFor: String? = null
+    /** Giliran ini hanya sapaan singkat: mikrofon dibuka lagi lebih cepat dan tidak perlu mendengar sela. */
+    private var turnQuick = false
+
+    // ---------- Menyela dengan suara ----------
+    /** True bila pengenal suara sedang aktif di tengah AI bicara (bukan untuk perintah biasa). */
+    private var bargeMode = false
+    private var bargeBlocked = false
+    private var bargeRetries = 0
+    /** Kata-kata yang baru diucapkan AI/HP; dipakai untuk membedakan gema suara AI dari suara pengguna. */
+    private val echoTokens = HashSet<String>()
+
     // ================= Kontrol dari UI =================
 
-    fun start(initialText: String = "") {
+    fun start(initialText: String = "", acknowledge: Boolean = false) {
         if (isOpen) return
         silentRounds = 0
         retryCount = 0
         ttsFailures = 0
         elevenDown = false
+        bargeBlocked = false
         _state.value = VoiceModeState(active = true, phase = VoicePhase.Idle)
         _open.value = true
-        if (initialText.isNotBlank()) submit(initialText.trim()) else startListening()
+        prefetchPhrases()
+        when {
+            initialText.isNotBlank() -> submit(initialText.trim())
+            acknowledge -> acknowledge()
+            else -> startListening()
+        }
     }
 
     /**
@@ -127,9 +151,9 @@ class LnAiVoiceMode(
      */
     fun onWake(text: String) {
         when {
-            !isOpen -> start(text)
+            !isOpen -> start(text, acknowledge = true)
             phase == VoicePhase.Paused || phase == VoicePhase.Idle ->
-                if (text.isNotBlank()) submit(text.trim()) else resumeListening()
+                if (text.isNotBlank()) submit(text.trim()) else acknowledge()
             else -> Unit
         }
     }
@@ -221,22 +245,31 @@ class LnAiVoiceMode(
 
     // ================= Mendengar =================
 
-    private fun startListening() {
+    private fun startListening() = beginRecognizer(barge = false)
+
+    /**
+     * Membuka pengenal suara. [barge] = true berarti mendengarkan di tengah AI bicara (untuk disela):
+     * fase tetap "Berbicara" sampai terdengar ucapan pengguna yang bukan gema suara AI.
+     */
+    private fun beginRecognizer(barge: Boolean) {
         if (!isOpen) return
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            fail("Izin mikrofon diperlukan untuk mode suara.")
-            return
-        }
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            fail("Pengenalan suara tidak tersedia di HP ini. Pastikan aplikasi Google terpasang dan aktif.")
-            return
+        if (!barge) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                fail("Izin mikrofon diperlukan untuk mode suara.")
+                return
+            }
+            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                fail("Pengenalan suara tidak tersedia di HP ini. Pastikan aplikasi Google terpasang dan aktif.")
+                return
+            }
         }
         destroyRecognizer()
+        bargeMode = barge
         val gen = ++recognizerGen
         val r = try {
             SpeechRecognizer.createSpeechRecognizer(context)
         } catch (e: Exception) {
-            fail("Pengenalan suara gagal dimulai.")
+            recognizerProblem("Pengenalan suara gagal dimulai.")
             return
         }
         r.setRecognitionListener(object : RecognitionListener {
@@ -248,7 +281,7 @@ class LnAiVoiceMode(
             override fun onBeginningOfSpeech() = Unit
 
             override fun onRmsChanged(rmsdB: Float) {
-                if (gen != recognizerGen || phase != VoicePhase.Listening) return
+                if (gen != recognizerGen || bargeMode || phase != VoicePhase.Listening) return
                 val target = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                 val cur = _level.value
                 _level.value = if (target > cur) cur + (target - cur) * 0.6f else cur + (target - cur) * 0.2f
@@ -257,31 +290,36 @@ class LnAiVoiceMode(
             override fun onBufferReceived(buffer: ByteArray?) = Unit
 
             override fun onEndOfSpeech() {
-                if (gen != recognizerGen) return
+                if (gen != recognizerGen || bargeMode) return
                 _level.value = 0f
             }
 
             override fun onError(error: Int) {
                 if (gen != recognizerGen) return
-                handleRecognizerError(error)
+                if (bargeMode) handleBargeError(error) else handleRecognizerError(error)
             }
 
             override fun onResults(results: Bundle?) {
                 if (gen != recognizerGen) return
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (text.isEmpty()) handleSilence() else submit(text)
+                when {
+                    bargeMode -> handleBargeResult(text)
+                    text.isEmpty() -> handleSilence()
+                    else -> submit(text)
+                }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
                 if (gen != recognizerGen) return
                 val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                if (text.isNotEmpty()) _state.update { it.copy(userText = text) }
+                if (bargeMode) handleBargePartial(text)
+                else if (text.isNotEmpty()) _state.update { it.copy(userText = text) }
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
         recognizer = r
-        _state.update { it.copy(phase = VoicePhase.Listening, userText = "", message = null) }
+        if (!barge) _state.update { it.copy(phase = VoicePhase.Listening, userText = "", message = null) }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag())
@@ -292,13 +330,19 @@ class LnAiVoiceMode(
         try {
             r.startListening(intent)
         } catch (e: Exception) {
-            fail("Pengenalan suara gagal dimulai.")
+            recognizerProblem("Pengenalan suara gagal dimulai.")
         }
+    }
+
+    /** Masalah pengenal suara: saat menyela cukup matikan fitur sela untuk giliran ini, bukan seluruh mode suara. */
+    private fun recognizerProblem(message: String) {
+        if (bargeMode) giveUpBarge() else fail(message)
     }
 
     private fun destroyRecognizer() {
         val old = recognizer
         recognizer = null
+        bargeMode = false
         recognizerGen++
         if (old != null) scope.launch { runCatching { old.cancel() }; runCatching { old.destroy() } }
     }
@@ -356,6 +400,7 @@ class LnAiVoiceMode(
         _level.value = 0f
         beginTurn()
         _state.update { it.copy(phase = VoicePhase.Thinking, userText = text, aiText = "", message = null) }
+        scheduleFiller(turnId)
         onSubmit(text)
     }
 
@@ -368,6 +413,10 @@ class LnAiVoiceMode(
         turnQueue = queue
         turnGotText = false
         turnAnswered = false
+        turnQuick = false
+        bargeBlocked = false
+        bargeRetries = 0
+        echoTokens.clear()
         chunker.reset()
         caption.setLength(0)
         // Pengaman: bila server tidak membalas sama sekali, jangan menggantung di "Berpikir".
@@ -400,11 +449,15 @@ class LnAiVoiceMode(
     private fun captionText(): String = lnAiSpeechText(caption.toString()).takeLast(240)
 
     private fun enqueue(sentence: String) {
-        val spoken = lnAiSpeechText(sentence)
-        if (spoken.none { it.isLetterOrDigit() }) return
+        val clean = lnAiSpeechText(sentence)
+        if (clean.none { it.isLetterOrDigit() }) return
         val sc = turnScope ?: return
         val queue = turnQueue ?: return
         val lang = languageTag()
+        // Angka, uang, tanggal, dan singkatan diubah jadi kata supaya terbaca seperti orang bicara.
+        val spoken = lnAiSpokenText(clean, lang)
+        echoTokens.addAll(tokenize(clean))
+        echoTokens.addAll(tokenize(spoken))
         val audio = sc.async(Dispatchers.IO) { fetchAudio(spoken, lang) }
         queue.trySend(spoken to audio)
     }
@@ -433,11 +486,13 @@ class LnAiVoiceMode(
 
     private suspend fun playOne(text: String, file: File?) {
         _state.update { if (it.active && it.phase != VoicePhase.Error) it.copy(phase = VoicePhase.Speaking) else it }
+        startBargeIn()
         if (file != null) {
             try {
                 playFile(file)
             } finally {
-                file.delete()
+                // Sapaan & kalimat pengisi disimpan di cache untuk dipakai lagi; suara jawaban dibuang.
+                if (!isPhraseFile(file)) file.delete()
             }
         } else {
             val synth = startSyntheticLevel()
@@ -532,6 +587,164 @@ class LnAiVoiceMode(
         v
     }.getOrNull()
 
+    // ================= Respons cepat (sapaan & kalimat pengisi) =================
+
+    /** Dipanggil saat dipanggil "Hei Nana" tanpa perintah: langsung membalas pendek ("Iya?") lalu mendengar. */
+    private fun acknowledge() {
+        val lang = languageTag()
+        val phrase = LnAiVoicePhrases.pick(LnAiVoicePhrases.acks(lang), lastAck)
+        if (phrase == null) {
+            // Bahasa ini belum punya daftar sapaan: langsung mendengar saja.
+            resumeListening()
+            return
+        }
+        lastAck = phrase
+        silentRounds = 0
+        retryCount = 0
+        destroyRecognizer()
+        beginTurn()
+        turnAnswered = true // bukan jawaban AI: matikan pengaman 90 detik
+        turnQuick = true
+        echoTokens.addAll(tokenize(phrase))
+        _state.update { it.copy(phase = VoicePhase.Speaking, userText = "", aiText = phrase, message = null) }
+        val sc = turnScope ?: return
+        val queue = turnQueue ?: return
+        queue.trySend(phrase to sc.async(Dispatchers.IO) { phraseFile(phrase, lang, fetch = true) })
+        queue.close()
+    }
+
+    /**
+     * Bila jawaban belum mulai datang setelah sekitar satu detik, ucapkan kalimat pengisi singkat
+     * ("Hmm, bentar ya.") supaya tidak terasa diam. Hanya dipakai bila suaranya sudah ada di cache,
+     * karena mengunduhnya sekarang tidak akan lebih cepat dari jawabannya.
+     */
+    private fun scheduleFiller(id: Int) {
+        val sc = turnScope ?: return
+        sc.launch {
+            delay(FILLER_DELAY_MS)
+            if (turnId != id || turnGotText || turnQuick || phase != VoicePhase.Thinking) return@launch
+            val queue = turnQueue ?: return@launch
+            val lang = languageTag()
+            val phrase = LnAiVoicePhrases.pick(LnAiVoicePhrases.fillers(lang), lastFiller) ?: return@launch
+            val file = phraseFile(phrase, lang, fetch = false) ?: return@launch
+            lastFiller = phrase
+            echoTokens.addAll(tokenize(phrase))
+            _state.update { it.copy(aiText = phrase) }
+            queue.trySend(phrase to CompletableDeferred<File?>(file))
+        }
+    }
+
+    /** Siapkan suara sapaan & kalimat pengisi di cache (sekali per bahasa) agar bisa diputar seketika. */
+    fun prefetchPhrases() {
+        val lang = languageTag()
+        if (phrasesPrefetchedFor == lang || elevenDown) return
+        val phrases = LnAiVoicePhrases.acks(lang) + LnAiVoicePhrases.fillers(lang)
+        if (phrases.isEmpty()) return
+        phrasesPrefetchedFor = lang
+        scope.launch(Dispatchers.IO) {
+            delay(1500) // beri jalan dulu untuk giliran pertama
+            File(context.cacheDir, PHRASE_DIR).listFiles()?.forEach {
+                if (System.currentTimeMillis() - it.lastModified() > PHRASE_TTL_MS) it.delete()
+            }
+            for (p in phrases) {
+                if (elevenDown) break
+                phraseFile(p, lang, fetch = true)
+            }
+        }
+    }
+
+    private fun phraseDir(): File = File(context.cacheDir, PHRASE_DIR).apply { mkdirs() }
+
+    private fun isPhraseFile(file: File): Boolean = file.parentFile?.name == PHRASE_DIR
+
+    /** File suara untuk [text]: dari cache bila ada; bila tidak dan [fetch] true, dibuat lewat ElevenLabs. */
+    private suspend fun phraseFile(text: String, lang: String, fetch: Boolean): File? {
+        val target = File(phraseDir(), "p_${lang}_${text.hashCode()}.mp3")
+        if (target.exists() && target.length() > 0L) return target
+        if (!fetch || elevenDown) return null
+        return fetchGate.withPermit {
+            val part = File(target.parentFile, target.name + ".part")
+            val made = repository.synthesizeSpeech(text, lang, part).getOrNull() ?: return@withPermit null
+            if (made.renameTo(target)) target else { made.delete(); null }
+        }
+    }
+
+    // ================= Menyela dengan suara =================
+
+    private fun tokenize(text: String): List<String> =
+        TOKEN.findAll(text.lowercase()).map { it.value }.toList()
+
+    /**
+     * Apakah [heard] benar-benar suara pengguna, bukan gema suara AI dari speaker? Gema hampir semuanya
+     * berisi kata yang baru diucapkan AI, jadi hanya kata yang "baru" yang dihitung.
+     */
+    private fun isUserSpeech(heard: String): Boolean {
+        val tokens = tokenize(heard)
+        if (tokens.isEmpty()) return false
+        val novel = tokens.filter { it !in echoTokens }
+        if (novel.any { it in STOP_WORDS }) return true
+        return novel.size >= 3 && novel.size * 100 >= tokens.size * 60
+    }
+
+    private fun startBargeIn() {
+        if (bargeMode || bargeBlocked || turnQuick || !isOpen || phase != VoicePhase.Speaking) return
+        if (!bargeInEnabled()) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+            !SpeechRecognizer.isRecognitionAvailable(context)
+        ) {
+            bargeBlocked = true
+            return
+        }
+        beginRecognizer(barge = true)
+    }
+
+    private fun handleBargePartial(text: String) {
+        if (phase != VoicePhase.Speaking || text.isBlank() || !isUserSpeech(text)) return
+        // Pengguna mulai bicara: hentikan suara AI, tapi pakai pengenal yang sama supaya kata pertama tidak hilang.
+        bargeMode = false
+        cancelTurn()
+        onInterrupt()
+        silentRounds = 0
+        _state.update { it.copy(phase = VoicePhase.Listening, userText = text, message = null) }
+    }
+
+    private fun handleBargeResult(text: String) {
+        if (phase != VoicePhase.Speaking) return
+        if (text.isNotBlank() && isUserSpeech(text)) {
+            cancelTurn()
+            onInterrupt()
+            submit(text)
+        } else {
+            retryBargeSoon(150)
+        }
+    }
+
+    private fun handleBargeError(error: Int) {
+        when (error) {
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> retryBargeSoon(250)
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
+                bargeRetries++
+                if (bargeRetries > 3) giveUpBarge() else retryBargeSoon(600)
+            }
+            else -> giveUpBarge()
+        }
+    }
+
+    private fun giveUpBarge() {
+        bargeBlocked = true
+        destroyRecognizer()
+    }
+
+    private fun retryBargeSoon(delayMs: Long) {
+        val id = turnId
+        scope.launch {
+            delay(delayMs)
+            if (isOpen && turnId == id && phase == VoicePhase.Speaking && turnQueue != null && !bargeBlocked) {
+                beginRecognizer(barge = true)
+            }
+        }
+    }
+
     private fun onTurnFinished() {
         turnScope?.cancel()
         turnScope = null
@@ -540,11 +753,20 @@ class LnAiVoiceMode(
         if (!isOpen || phase == VoicePhase.Error) return
         // Jeda singkat agar suara AI benar-benar habis sebelum mikrofon dibuka lagi (hindari menangkap gema).
         scope.launch {
-            delay(350)
+            delay(if (turnQuick) 120 else 350)
             if (isOpen && turnQueue == null && (phase == VoicePhase.Speaking || phase == VoicePhase.Thinking)) {
                 silentRounds = 0
                 startListening()
             }
         }
+    }
+
+    private companion object {
+        const val PHRASE_DIR = "ln_voice_ack"
+        const val PHRASE_TTL_MS = 6L * 60 * 60 * 1000
+        const val FILLER_DELAY_MS = 1000L
+        val TOKEN = Regex("[\\p{L}\\p{N}]+")
+        /** Kata yang langsung dianggap menyela, bahkan bila hanya satu kata. */
+        val STOP_WORDS = setOf("stop", "berhenti", "tunggu", "bentar", "sebentar", "cukup", "diam", "nana", "wait", "hold")
     }
 }

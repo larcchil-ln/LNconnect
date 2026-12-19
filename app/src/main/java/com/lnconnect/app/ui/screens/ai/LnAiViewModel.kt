@@ -98,6 +98,8 @@ data class LnAiUiState(
     val autoSpeak: Boolean = false,
     /** Jika aktif, mengucapkan "Nana" membuka mode suara selama layar LN AI terbuka. */
     val wakeEnabled: Boolean = false,
+    /** Jika aktif, pengguna bisa menyela AI yang sedang bicara cukup dengan berbicara (tanpa mengetuk orb). */
+    val bargeInEnabled: Boolean = true,
     /** Indeks pesan yang sedang dibacakan, -1 jika tidak ada. */
     val speakingIndex: Int = -1,
     /** Sedang memuat percakapan tersimpan dari server. */
@@ -142,7 +144,8 @@ class LnAiViewModel @Inject constructor(
         repository = repository,
         languageTag = { _uiState.value.voiceLang },
         onSubmit = { text -> sendMessage(text, spoken = true) },
-        onInterrupt = { if (_uiState.value.isSending) stopGenerating(silent = true) }
+        onInterrupt = { if (_uiState.value.isSending) stopGenerating(silent = true) },
+        bargeInEnabled = { _uiState.value.bargeInEnabled }
     )
 
     /** True saat mode suara terbuka tetapi dijeda (mis. lama tidak ada yang bicara): "Nana" bisa membangunkannya. */
@@ -169,7 +172,12 @@ class LnAiViewModel @Inject constructor(
 
     init {
         // Buka kembali percakapan terakhir agar sesi tidak hilang saat keluar lalu masuk lagi.
-        _uiState.update { it.copy(wakeEnabled = prefs.getBoolean(KEY_WAKE_WORD, false)) }
+        _uiState.update {
+            it.copy(
+                wakeEnabled = prefs.getBoolean(KEY_WAKE_WORD, false),
+                bargeInEnabled = prefs.getBoolean(KEY_BARGE_IN, true)
+            )
+        }
         prefs.getString(KEY_LAST_CONVERSATION, null)?.let { openConversation(it) }
     }
 
@@ -649,6 +657,13 @@ class LnAiViewModel @Inject constructor(
         _uiState.update { it.copy(voiceLang = tag) }
     }
 
+    /** Nyalakan/matikan menyela AI dengan suara (matikan bila speaker HP membuat AI terpotong sendiri). */
+    fun toggleBargeIn() {
+        val enabled = !_uiState.value.bargeInEnabled
+        prefs.edit().putBoolean(KEY_BARGE_IN, enabled).apply()
+        _uiState.update { it.copy(bargeInEnabled = enabled) }
+    }
+
     fun toggleAutoSpeak() {
         val enabled = !_uiState.value.autoSpeak
         if (!enabled) stopSpeaking()
@@ -695,7 +710,10 @@ class LnAiViewModel @Inject constructor(
 
     /** Mulai mendengar "Nana" (dipanggil layar saat kondisinya cocok). */
     fun startWakeWord() {
-        if (_uiState.value.wakeEnabled) wakeWord.start()
+        if (_uiState.value.wakeEnabled) {
+            wakeWord.start()
+            voiceMode.prefetchPhrases() // siapkan suara sapaan agar "Iya?" bisa langsung diputar saat dipanggil
+        }
     }
 
     fun stopWakeWord() = wakeWord.stop()
@@ -736,7 +754,7 @@ class LnAiViewModel @Inject constructor(
         voice.stop()
         prefs.edit().remove(KEY_LAST_CONVERSATION).apply()
         studyText = null
-        _uiState.update { LnAiUiState(voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, wakeEnabled = it.wakeEnabled, conversations = it.conversations) }
+        _uiState.update { LnAiUiState(voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, wakeEnabled = it.wakeEnabled, bargeInEnabled = it.bargeInEnabled, conversations = it.conversations) }
     }
     fun clearError() { _uiState.value = _uiState.value.copy(error = null) }
     fun clearNotice() { _uiState.value = _uiState.value.copy(notice = null) }
@@ -744,5 +762,6 @@ class LnAiViewModel @Inject constructor(
     private companion object {
         const val KEY_LAST_CONVERSATION = "last_conversation_id"
         const val KEY_WAKE_WORD = "wake_word_enabled"
+        const val KEY_BARGE_IN = "voice_barge_in_enabled"
     }
 }

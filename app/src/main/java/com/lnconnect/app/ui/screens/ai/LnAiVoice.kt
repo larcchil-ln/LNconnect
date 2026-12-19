@@ -68,7 +68,7 @@ class LnAiVoice(context: Context, private val onSpeakingEnded: () -> Unit) {
     suspend fun speak(text: String, locale: Locale): Boolean {
         if (!isReady() || !applyLanguage(locale)) return false
         val engine = tts ?: return false
-        val pieces = split(clean(text))
+        val pieces = split(lnAiSpokenText(clean(text), locale.toLanguageTag()))
         if (pieces.isEmpty()) return false
         engine.stop()
         pieces.forEachIndexed { i, piece ->
@@ -105,7 +105,7 @@ class LnAiVoice(context: Context, private val onSpeakingEnded: () -> Unit) {
     suspend fun synthesizeToFile(text: String, locale: Locale, file: File): Boolean {
         if (!isReady() || !applyLanguage(locale)) return false
         val engine = tts ?: return false
-        val cleaned = clean(text).take(TextToSpeech.getMaxSpeechInputLength() - 1)
+        val cleaned = lnAiSpokenText(clean(text), locale.toLanguageTag()).take(TextToSpeech.getMaxSpeechInputLength() - 1)
         if (cleaned.isBlank()) return false
         return suspendCancellableCoroutine { cont ->
             val id = "ai_file_${System.nanoTime()}"

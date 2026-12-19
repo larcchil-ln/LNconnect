@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -18,6 +19,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -122,6 +125,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
@@ -286,7 +291,17 @@ fun LnAiScreen(
         Triple(Icons.Rounded.Translate, "Terjemahkan kalimat ini ke bahasa Inggris.", "Terjemahkan kalimat ini ke bahasa Inggris.")
     )
 
+    // Saat mode suara terbuka, seluruh chat di belakang di-blur (Android 12+) lalu ditutup lapisan kaca tipis.
+    val chatBlur = animateDpAsState(if (voiceOpen) 28.dp else 0.dp, tween(400), label = "chatBlur")
     Box(Modifier.fillMaxSize().background(colors.background)) {
+      Box(
+        Modifier.fillMaxSize().graphicsLayer {
+            val px = chatBlur.value.toPx()
+            if (px > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                renderEffect = BlurEffect(px, px, TileMode.Clamp)
+            }
+        }
+      ) {
         // Latar hijau yang memudar ke warna dasar tema
         Box(
             Modifier.fillMaxSize().background(
@@ -342,6 +357,10 @@ fun LnAiScreen(
                         DropdownMenuItem(
                             text = { Text(if (state.wakeEnabled) "✓ Panggil dengan \"Hei Nana\"" else "Panggil dengan \"Hei Nana\"") },
                             onClick = { menuOpen = false; toggleWakeWord() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (state.bargeInEnabled) "✓ Sela Nana dengan suara" else "Sela Nana dengan suara") },
+                            onClick = { menuOpen = false; viewModel.toggleBargeIn() }
                         )
                         DropdownMenuItem(
                             text = { Text("Dikte suara (isi kolom ketik)") },
@@ -806,6 +825,7 @@ fun LnAiScreen(
                 )
             }
         }
+      }
         AnimatedVisibility(visible = voiceOpen, enter = fadeIn(), exit = fadeOut()) {
             LnAiVoiceModeScreen(
                 controller = viewModel.voiceMode,
