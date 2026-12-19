@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
@@ -284,8 +285,27 @@ class LnAiViewModel @Inject constructor(
 
     fun sendMessage(rawMessage: String, imageUri: Uri? = null, spoken: Boolean = false) {
         val typed = rawMessage.trim()
-        // Foto + perintah mengubah gambar ("jadikan karikatur", "hapus latar") -> mode edit gambar, bukan tanya jawab.
-        if (imageUri != null && wantsImageEdit(typed)) { generateImage(typed, imageUri); return }
+        if (imageUri != null && typed.isNotEmpty()) {
+            // 1) Kata kunci yang jelas -> langsung edit (tanpa menunggu jaringan).
+            if (wantsImageEdit(typed)) { generateImage(typed, imageUri); return }
+            // 2) Jelas pertanyaan ("ini siapa?", "jelaskan") -> langsung tanya jawab.
+            // 3) Sisanya (bahasa sehari yang tak terduga) -> biarkan AI menilai maksudnya.
+            if (!looksLikeQuestion(typed) && !_uiState.value.isSending) {
+                _uiState.update { it.copy(isSending = true, error = null, progress = "Memahami permintaan...") }
+                sendJob = viewModelScope.launch {
+                    // Batas 4 detik: bila lambat/gagal, anggap tanya jawab (perilaku lama).
+                    val intent = withTimeoutOrNull(4_000) { repository.classifyImageIntent(typed) }
+                    ensureActive()
+                    _uiState.update { it.copy(isSending = false, progress = null) }
+                    if (intent == "edit") generateImage(typed, imageUri) else dispatchMessage(typed, imageUri, spoken)
+                }
+                return
+            }
+        }
+        dispatchMessage(typed, imageUri, spoken)
+    }
+
+    private fun dispatchMessage(typed: String, imageUri: Uri?, spoken: Boolean) {
         val message = if (typed.isEmpty() && imageUri != null) "Jelaskan gambar ini." else typed
         val current = _uiState.value
         if (message.isEmpty() || current.isSending) return
@@ -712,16 +732,8 @@ class LnAiViewModel @Inject constructor(
     }
 
     /** True bila teks yang menyertai foto meminta foto itu DIUBAH/DIGAMBAR ULANG (bukan ditanyakan isinya). */
-    private fun wantsImageEdit(message: String): Boolean {
-        val m = message.lowercase().trim()
-        if (m.length < 5) return false
-        if (Regex("\\?|\\b(jelaskan|jelasin|apa|siapa|berapa|kenapa|mengapa|bagaimana|gimana|baca|terjemahkan|ringkas|deskripsikan|describe|explain|what|who|why|how|translate|read|soal|rangkum)\\b").containsMatchIn(m)) return false
-        val strongVerb = Regex("^(tolong\\s+|please\\s+|coba\\s+)?(jadikan|ubah|ubahlah|edit|ganti|hapus|hilangkan|tambah|tambahkan|percantik|perindah|warnai|make|turn|change|remove|erase|add|convert|transform|retouch|cartoonize)\\b").containsMatchIn(m)
-        val makeVerb = Regex("^(tolong\\s+|please\\s+|coba\\s+)?(buat|buatkan|bikin|bikinkan|gambar|gambarkan)\\b").containsMatchIn(m)
-        val styleWord = Regex("\\b(karikatur|kartun|cartoon|anime|sketsa|sketch|lukisan|ilustrasi|pixel|poster|3d|chibi|manga|watercolor|cat air|pensil|komik|caricature)\\b").containsMatchIn(m)
-        val transformWord = Regex("\\b(menjadi|jadi|versi|gaya|style|seperti|into|as a)\\b").containsMatchIn(m)
-        return strongVerb || (makeVerb && (styleWord || (transformWord && Regex("\\b(gambar|foto|image|picture|photo)\\b").containsMatchIn(m))))
-    }
+    internal fun wantsImageEdit(message: String): Boolean = Companion.wantsImageEdit(message)
+    private fun looksLikeQuestion(message: String): Boolean = Companion.looksLikeQuestion(message)
 
     private fun wantsProofread(message: String): Boolean {
         val m = message.lowercase()
@@ -912,6 +924,48 @@ class LnAiViewModel @Inject constructor(
     }
 
     // ---------- Gambar ----------
+    /** Bagikan gambar lewat lembar Bagikan Android (WhatsApp, Drive, Gmail, dll). */
+    fun shareImageExternal(path: String) {
+        val file = File(path)
+        if (!file.exists()) {
+            _uiState.update { it.copy(notice = "Gambar tidak ditemukan.") }
+            return
+        }
+        val mime = when (file.extension.lowercase()) { "png" -> "image/png"; "webp" -> "image/webp"; else -> "image/jpeg" }
+        if (!mediaHelper.shareFiles(listOf(file), listOf(mime))) {
+            _uiState.update { it.copy(notice = "Tidak bisa membagikan gambar.") }
+        }
+    }
+
+    /** Bagikan hasil koreksi dokumen sebagai file PDF. */
+    fun shareDocumentPdf(title: String, text: String) {
+        viewModelScope.launch {
+            val file = runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "ai_share").apply { mkdirs() }
+                    val safe = title.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "dokumen" }.take(60)
+                    File(dir, "${safe}_dikoreksi.pdf").also { f -> f.outputStream().use { PdfTools.writePdf(it, title, text) } }
+                }
+            }.getOrNull()
+            val ok = file != null && mediaHelper.shareFiles(listOf(file), listOf("application/pdf"))
+            if (!ok) _uiState.update { it.copy(notice = "Tidak bisa membagikan PDF.") }
+        }
+    }
+
+    /** Bagikan teks jawaban lewat lembar Bagikan Android. */
+    fun shareText(text: String) {
+        if (text.isBlank()) return
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        runCatching {
+            context.startActivity(
+                android.content.Intent.createChooser(send, "Bagikan jawaban").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { _uiState.update { st -> st.copy(notice = "Tidak bisa membagikan teks.") } }
+    }
+
     fun saveImage(path: String) {
         viewModelScope.launch {
             val ok = mediaHelper.saveImageToGallery(path)
@@ -936,6 +990,27 @@ class LnAiViewModel @Inject constructor(
     fun clearNotice() { _uiState.value = _uiState.value.copy(notice = null) }
 
     private companion object {
+        /** Pesan yang jelas bertanya tentang isi foto: tak perlu bertanya ke AI untuk menebak maksudnya. */
+        fun looksLikeQuestion(message: String): Boolean =
+            Regex("\\?|\\b(jelaskan|jelasin|apa|siapa|berapa|kenapa|mengapa|bagaimana|gimana|baca|terjemahkan|ringkas|deskripsikan|describe|explain|what|who|why|how|translate|read|soal|rangkum)\\b")
+                .containsMatchIn(message.lowercase())
+
+        /** Bahasa gaul seperti "editin", "ubahin", "jadiin" ikut dikenali lewat akhiran \\w*. */
+        fun wantsImageEdit(message: String): Boolean {
+            val m = message.lowercase().trim()
+            if (m.length < 5) return false
+            // Pertanyaan tentang isi foto -> tanya jawab biasa.
+            if (Regex("\\b(jelaskan|jelasin|apa|siapa|berapa|kenapa|mengapa|bagaimana|gimana|baca|terjemahkan|ringkas|deskripsikan|describe|explain|what|who|why|how|translate|read|soal|rangkum)\\b").containsMatchIn(m)) return false
+            val filler = "(?:tolong\\s+|please\\s+|coba\\s+|bisa\\s+|bisakah\\s+|minta\\s+|dong\\s+|yuk\\s+)*"
+            val strongVerb = Regex("^" + filler + "(jadikan|jadiin|ubah|ubahlah|ubahin|edit|editin|editkan|ganti|gantiin|hapus|hapusin|hilangkan|hilangin|tambah|tambahin|tambahkan|percantik|perindah|warnai|warnain|make|turn|change|remove|erase|add|convert|transform|retouch|cartoonize)\\w*\\b").containsMatchIn(m)
+            val makeVerb = Regex("^" + filler + "(buat|buatkan|bikin|bikinkan|bikinin|gambar|gambarkan)\\b").containsMatchIn(m)
+            val styleWord = Regex("\\b(karikatur|kartun|cartoon|anime|sketsa|sketch|lukisan|ilustrasi|pixel|poster|3d|chibi|manga|watercolor|cat air|pensil|komik|caricature)\\b").containsMatchIn(m)
+            val transformWord = Regex("\\b(menjadi|jadi|versi|gaya|style|seperti|into|as a)\\b").containsMatchIn(m)
+            val imageWord = Regex("\\b(gambar|foto|image|picture|photo)\\b").containsMatchIn(m)
+            // "biar jadi kartun" + foto terlampir sudah jelas maksudnya, walau tanpa kata kerja di depan.
+            return strongVerb || (styleWord && transformWord) || (makeVerb && (styleWord || (transformWord && imageWord)))
+        }
+
         const val KEY_LAST_CONVERSATION = "last_conversation_id"
         const val KEY_WAKE_WORD = "wake_word_enabled"
         const val KEY_BARGE_IN = "voice_barge_in_enabled"

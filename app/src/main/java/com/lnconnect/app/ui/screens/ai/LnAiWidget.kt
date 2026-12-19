@@ -11,6 +11,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -67,6 +68,10 @@ object LnAiRich {
 
     private val fence = Regex("""```ln-(widget|card)[ \t]*\r?\n?([\s\S]*?)(```|\z)""", RegexOption.IGNORE_CASE)
 
+    /** Widget harus HTML. Model kadang salah menulis JSON (mis. {"type":"animation"}) yang hanya tampil sebagai teks. */
+    fun looksLikeHtml(body: String): Boolean =
+        Regex("<\\s*(div|svg|canvas|style|script|p|span|button|input|b|h[1-6])\\b", RegexOption.IGNORE_CASE).containsMatchIn(body)
+
     fun parse(content: String): List<Part> {
         val parts = mutableListOf<Part>()
         var last = 0
@@ -77,7 +82,7 @@ object LnAiRich {
             val body = m.groupValues[2].trim()
             val closed = m.groupValues[3] == "```"
             parts += if (isCard) Part.Card(body, complete = closed && body.isNotEmpty() && body.length <= MAX_CARD_CHARS)
-            else Part.Widget(body, complete = closed && body.isNotEmpty() && body.length <= MAX_WIDGET_CHARS)
+            else Part.Widget(body, complete = closed && body.isNotEmpty() && body.length <= MAX_WIDGET_CHARS && looksLikeHtml(body))
             last = m.range.last + 1
         }
         val rest = content.substring(last).trim()
@@ -94,6 +99,8 @@ object LnAiRich {
 fun LnAiRichContent(content: String) {
     val parts = remember(content) { LnAiRich.parse(content) }
     val colors = LNTheme.colors
+    // Seluruh teks jawaban (paragraf, daftar, kartu) bisa ditahan lama lalu dipilih / disalin.
+    SelectionContainer {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         parts.forEach { part ->
             when (part) {
@@ -103,12 +110,13 @@ fun LnAiRichContent(content: String) {
                 is LnAiRich.Part.Widget ->
                     if (part.complete) LnAiWidgetCard(part.html)
                     else Text(
-                        "Animasinya terpotong dan tidak bisa ditampilkan. Coba minta lagi, misalnya “buat animasinya lebih sederhana”.",
+                        "Animasinya gagal dibuat atau terpotong. Coba minta lagi, misalnya “buat animasinya lebih sederhana”.",
                         color = colors.textSecondary,
                         style = MaterialTheme.typography.bodySmall
                     )
             }
         }
+    }
     }
 }
 

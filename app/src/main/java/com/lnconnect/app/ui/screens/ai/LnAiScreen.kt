@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -118,6 +119,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -167,6 +175,26 @@ import com.lnconnect.app.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** Subjudul bawaan header LN AI saat belum ada prompt. */
+internal const val LN_AI_DEFAULT_SUBTITLE = "Asisten Pintar LNConnect"
+
+/**
+ * Judul header dari prompt pertama pengguna: ambil kalimat pertama, maksimal [maxWords] kata
+ * (diakhiri "…" bila dipotong). Tanpa prompt -> subjudul bawaan.
+ */
+internal fun lnAiHeaderTitle(firstUserText: String?, maxWords: Int = 6): String {
+    var text = firstUserText.orEmpty()
+    // Mode belajar: baris pertama "📄 nama.pdf" bukan bagian prompt.
+    if (text.startsWith("📄 ")) text = text.substringAfter('\n', "")
+    val firstSentence = text.trim().split(Regex("(?<=[.?!])\\s+|\\n+")).firstOrNull().orEmpty()
+    val words = firstSentence.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (words.isEmpty()) return LN_AI_DEFAULT_SUBTITLE
+    val cutByWords = words.size > maxWords
+    val hasMoreSentences = text.trim().length > firstSentence.trim().length
+    val title = words.take(maxWords).joinToString(" ").trimEnd(',', ';', ':', '.', '?', '!')
+    return if (cutByWords || hasMoreSentences) "$title…" else title
+}
 
 private val AiGreenTop = Color(0xFF053D29)
 private val AiGreenMid = Color(0xFF0B6B45)
@@ -218,7 +246,7 @@ private fun Typography.withFamily(family: FontFamily) = Typography(
     labelSmall = labelSmall.copy(fontFamily = family)
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun LnAiScreenContent(
     onBack: () -> Unit,
@@ -232,6 +260,8 @@ private fun LnAiScreenContent(
     val listState = rememberLazyListState()
     var imageMode by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    // Kategori menu titik tiga: 0 = Umum, 1 = Suara, 2 = Bahasa.
+    var menuCategory by remember { mutableStateOf(0) }
     var shareImagePath by remember { mutableStateOf<String?>(null) }
     var pickedChats by remember { mutableStateOf(setOf<String>()) }
     val context = LocalContext.current
@@ -391,47 +421,95 @@ private fun LnAiScreenContent(
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text("LN AI", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("Asisten Pintar LNConnect", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                    // Subjudul berubah mengikuti prompt pertama percakapan (beberapa kata saja).
+                    val headerTitle = lnAiHeaderTitle(state.messages.firstOrNull { it.role == "user" }?.content)
+                    Crossfade(targetState = headerTitle, label = "aiHeaderTitle") { title ->
+                        Text(
+                            title,
+                            color = Color.White.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 IconButton(onClick = { viewModel.loadConversations(); viewModel.loadPrompts(); historyOpen = true }) {
                     Icon(Icons.Rounded.History, contentDescription = "Riwayat", tint = Color.White)
                 }
                 Box {
-                    IconButton(onClick = { menuOpen = true }) {
+                    IconButton(onClick = { menuCategory = 0; menuOpen = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", tint = Color.White)
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Percakapan baru") },
-                            onClick = { menuOpen = false; viewModel.newConversation(); prompt = ""; pendingImage = null }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (state.autoSpeak) "✓ Balas dengan suara" else "Balas dengan suara") },
-                            onClick = { viewModel.toggleAutoSpeak() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (state.wakeEnabled) "✓ Panggil dengan \"Hei Leo\"" else "Panggil dengan \"Hei Leo\"") },
-                            onClick = { menuOpen = false; toggleWakeWord() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (state.bargeInEnabled) "✓ Sela Leo dengan suara" else "Sela Leo dengan suara") },
-                            onClick = { menuOpen = false; viewModel.toggleBargeIn() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Dikte suara (isi kolom ketik)") },
-                            onClick = { menuOpen = false; startMic() }
-                        )
-                        Text(
-                            "Bahasa suara",
-                            Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LnAiVoiceLanguages.forEach { (tag, label) ->
-                            DropdownMenuItem(
-                                text = { Text(if (state.voiceLang == tag) "✓ $label" else label) },
-                                onClick = { viewModel.setVoiceLanguage(tag); menuOpen = false }
-                            )
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        modifier = Modifier.width(264.dp)
+                    ) {
+                        // Pilih kategori dulu, supaya isi menu pendek dan rapi.
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("Umum", "Suara", "Bahasa").forEachIndexed { i, label ->
+                                val selected = menuCategory == i
+                                Box(
+                                    Modifier.weight(1f)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (selected) colors.primaryStart else colors.primaryStart.copy(alpha = 0.10f))
+                                        .clickable { menuCategory = i }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        label,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        when (menuCategory) {
+                            0 -> {
+                                DropdownMenuItem(
+                                    text = { Text("Percakapan baru") },
+                                    onClick = { menuOpen = false; viewModel.newConversation(); prompt = ""; pendingImage = null }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Riwayat percakapan") },
+                                    onClick = { menuOpen = false; viewModel.loadConversations(); viewModel.loadPrompts(); historyTab = 0; historyOpen = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Semua prompt") },
+                                    onClick = { menuOpen = false; viewModel.loadConversations(); viewModel.loadPrompts(); historyTab = 1; historyOpen = true }
+                                )
+                            }
+                            1 -> {
+                                DropdownMenuItem(
+                                    text = { Text(if (state.autoSpeak) "✓ Balas dengan suara" else "Balas dengan suara") },
+                                    onClick = { viewModel.toggleAutoSpeak() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (state.wakeEnabled) "✓ Panggil dengan \"Hei Leo\"" else "Panggil dengan \"Hei Leo\"") },
+                                    onClick = { menuOpen = false; toggleWakeWord() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (state.bargeInEnabled) "✓ Sela Leo dengan suara" else "Sela Leo dengan suara") },
+                                    onClick = { menuOpen = false; viewModel.toggleBargeIn() }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Dikte suara (isi kolom ketik)") },
+                                    onClick = { menuOpen = false; startMic() }
+                                )
+                            }
+                            else -> {
+                                LnAiVoiceLanguages.forEach { (tag, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(if (state.voiceLang == tag) "✓ $label" else label) },
+                                        onClick = { viewModel.setVoiceLanguage(tag); menuOpen = false }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -441,7 +519,7 @@ private fun LnAiScreenContent(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (state.isRestoring) {
@@ -545,12 +623,30 @@ private fun LnAiScreenContent(
                                             LnAiQuoteBlock(quote, onDark = true)
                                             Spacer(Modifier.height(8.dp))
                                         }
-                                        Text(message.content, color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                                        // Teks prompt bisa ditahan lama lalu dipilih/disalin (sorotan putih di atas latar hijau).
+                                        CompositionLocalProvider(
+                                            LocalTextSelectionColors provides TextSelectionColors(
+                                                handleColor = Color.White,
+                                                backgroundColor = Color.White.copy(alpha = 0.35f)
+                                            )
+                                        ) {
+                                            SelectionContainer {
+                                                Text(message.content, color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                                            }
+                                        }
                                     }
                                 }
                                 // Pesan mode belajar diawali baris "📄 nama.pdf"; yang disalin/diedit hanya isi pertanyaannya.
                                 val promptText = if (message.content.startsWith("📄 ")) message.content.substringAfter('\n', message.content) else message.content
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                // Pil hijau di belakang ikon putih: tetap terbaca di atas latar gelap maupun terang.
+                                Row(
+                                    modifier = Modifier
+                                        .padding(top = 4.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(AiGreenMid.copy(alpha = 0.92f))
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     IconButton(
                                         onClick = {
                                             clipboard.setText(AnnotatedString(promptText))
@@ -558,7 +654,7 @@ private fun LnAiScreenContent(
                                         },
                                         modifier = Modifier.size(30.dp)
                                     ) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin prompt", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin prompt", tint = Color.White, modifier = Modifier.size(16.dp))
                                     }
                                     if (!state.isSending && !state.isGeneratingImage && message.docText == null) {
                                         IconButton(
@@ -577,13 +673,13 @@ private fun LnAiScreenContent(
                                             },
                                             modifier = Modifier.size(30.dp)
                                         ) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit pesan", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit pesan", tint = Color.White, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                     Text(
                                         formatTime(message.time),
                                         Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                        color = colors.textSecondary,
+                                        color = Color.White.copy(alpha = 0.9f),
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
@@ -629,12 +725,14 @@ private fun LnAiScreenContent(
                                 message.docText?.let { doc ->
                                     val baseName = (message.docName ?: "dokumen").removeSuffix(".pdf").removeSuffix(".PDF")
                                     Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        if (doc.length > 420) doc.take(420).trimEnd() + "…" else doc,
-                                        color = colors.textSecondary,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    Row {
+                                    SelectionContainer {
+                                        Text(
+                                            if (doc.length > 420) doc.take(420).trimEnd() + "…" else doc,
+                                            color = colors.textSecondary,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    FlowRow {
                                         TextButton(onClick = {
                                             pendingExport = baseName to doc
                                             exportLauncher.launch("${baseName}_dikoreksi.pdf")
@@ -649,6 +747,10 @@ private fun LnAiScreenContent(
                                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
                                             Text("  Salin", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
                                         }
+                                        TextButton(onClick = { viewModel.shareDocumentPdf(baseName, doc) }) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                            Text("  Bagikan", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 }
                                 message.imagePath?.let { path ->
@@ -660,7 +762,7 @@ private fun LnAiScreenContent(
                                         modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
                                             .clickable { viewerPath = path }
                                     )
-                                    Row {
+                                    FlowRow {
                                         TextButton(onClick = { pickedChats = emptySet(); shareImagePath = path }) {
                                             Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
                                             Text("  Kirim", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
@@ -668,6 +770,10 @@ private fun LnAiScreenContent(
                                         TextButton(onClick = { viewModel.saveImage(path) }) {
                                             Icon(Icons.Rounded.Download, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
                                             Text("  Simpan", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        TextButton(onClick = { viewModel.shareImageExternal(path) }) {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                            Text("  Bagikan", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -696,6 +802,9 @@ private fun LnAiScreenContent(
                                         }
                                         IconButton(onClick = { viewModel.setReplyTarget(index) }, modifier = Modifier.size(34.dp)) {
                                             Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = "Balas", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                                        }
+                                        IconButton(onClick = { viewModel.shareText(LnAiRich.plainText(message.content)) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Rounded.Share, contentDescription = "Bagikan", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                                         }
                                     }
                                 }
@@ -1155,6 +1264,9 @@ private fun LnAiScreenContent(
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { pickedChats = emptySet(); shareImagePath = path; viewerPath = null }) {
                         Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Kirim ke chat", tint = Color.White)
+                    }
+                    IconButton(onClick = { viewModel.shareImageExternal(path) }) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Bagikan", tint = Color.White)
                     }
                     IconButton(onClick = { viewModel.saveImage(path) }) {
                         Icon(Icons.Rounded.Download, contentDescription = "Simpan ke galeri", tint = Color.White)
