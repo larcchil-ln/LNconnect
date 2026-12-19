@@ -91,6 +91,12 @@ data class AiModelDto(val id: String, val label: String, val note: String = "", 
 data class AiModelsResponse(val models: List<AiModelDto> = emptyList())
 
 @Serializable
+data class AiIntentRequest(val message: String)
+/** [intent]: "edit" (foto mau diubah), "ask" (foto ditanyakan), atau "unknown". */
+@Serializable
+data class AiIntentResponse(val intent: String = "unknown")
+
+@Serializable
 data class AiImageRequest(
     val prompt: String,
     @SerialName("conversation_id") val conversationId: String? = null,
@@ -140,6 +146,8 @@ interface AiApi {
     suspend fun speak(@Body request: AiTtsRequest): Response<ResponseBody>
     @POST("api/ai/image")
     suspend fun generateImage(@Body request: AiImageRequest): Response<AiImageResponse>
+    @POST("api/ai/intent")
+    suspend fun classifyIntent(@Body request: AiIntentRequest): Response<AiIntentResponse>
     @GET("api/ai/models")
     suspend fun getModels(): Response<AiModelsResponse>
     @POST("api/ai/chat")
