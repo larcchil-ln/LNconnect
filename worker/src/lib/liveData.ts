@@ -40,7 +40,7 @@ const WEATHER_CACHE_SEC = 600; // 10 menit
 const SEARCH_CACHE_SEC = 300; // 5 menit
 
 // ---------- Deteksi maksud ----------
-const WEATHER_RE = /\b(cuaca|weather|prakiraan|ramalan cuaca|suhu udara|hujan tidak|akan hujan|bakal hujan|turun hujan)\b/i;
+const WEATHER_RE = /\b(cuaca|weather|prakiraan|ramalan cuaca|suhu udara|hujan tidak|hujan (?:gak|nggak|ga|kah)|akan hujan|bakal hujan|turun hujan|gerimis|payung|forecast)\b/i;
 const NEWS_RE = /\b(berita|news|headline|kabar terbaru|kabar terkini)\b/i;
 const SEARCH_RE = new RegExp(
   "\\b(" +
@@ -58,20 +58,49 @@ const LOCATION_STOP = new Set([
   "apakah", "apa", "ya", "dong", "gimana", "bagaimana", "today", "tomorrow", "now", "tonight", "right", "this",
   "di", "in", "untuk", "for", "sini", "sana", "mana", "sekitar", "daerah", "yang", "kah", "akan", "bakal", "tidak", "nggak", "gak", "kapan", "jam"
 ]);
-const LOCATION_END = "(?=\\s+(?:hari|besok|lusa|sekarang|nanti|malam|pagi|siang|sore|minggu|saat|apakah|apa|ya|dong|gimana|bagaimana|akan|bakal|today|tomorrow|now|tonight|right|this|kah)\\b|[?.!,;]|$)";
+// Kata penghubung yang boleh ada sebelum nama kota ("untuk di kota Batu" -> "Batu").
+const LOCATION_PREFIX = new Set([
+  "di", "in", "untuk", "for", "ke", "at", "kota", "kabupaten", "kab", "wilayah", "daerah", "area", "sekitar", "udara"
+]);
+// Kata yang menandai nama kota sudah selesai ("Batu besok bagaimana" -> "Batu").
+const LOCATION_END_WORDS = new Set([
+  "hari", "besok", "lusa", "sekarang", "nanti", "malam", "pagi", "siang", "sore", "minggu", "saat", "ini", "itu",
+  "apakah", "apa", "ya", "dong", "gimana", "bagaimana", "akan", "bakal", "tidak", "nggak", "gak", "kapan", "jam",
+  "today", "tomorrow", "now", "tonight", "right", "this", "kah", "hujan", "panas", "cerah", "mendung"
+]);
+const LOCATION_PREP_ANCHORS = new Set(["di", "in", "untuk", "for", "kota", "kabupaten", "kab", "wilayah"]);
+const LOCATION_KEYWORD_ANCHORS = new Set(["cuaca", "weather", "prakiraan", "ramalan", "suhu"]);
 
+function cleanLocationCandidate(words: string[]): string | null {
+  let i = 0;
+  while (i < words.length && LOCATION_PREFIX.has(words[i].toLowerCase().replace(/[^\p{L}]/gu, ""))) i++;
+  const out: string[] = [];
+  for (; i < words.length && out.length < 5; i++) {
+    const w = words[i];
+    const bare = w.toLowerCase().replace(/[^\p{L}]/gu, "");
+    if (!bare || LOCATION_END_WORDS.has(bare)) break;
+    out.push(w);
+    if (/[?!;]$/.test(w)) break;
+  }
+  const name = out.join(" ").replace(/[?!;]+$/, "").replace(/\s*,\s*/g, ", ").replace(/[,.\s]+$/, "").trim();
+  if (name.length < 2 || !/\p{L}/u.test(name)) return null;
+  if (LOCATION_STOP.has(name.split(/[\s,]/)[0].toLowerCase())) return null;
+  return name;
+}
+
+/**
+ * Ambil nama lokasi dari kalimat. Mendukung "cuaca di Palembang", "cuaca untuk di kota Batu,malang besok",
+ * "weather in New York today". Preposisi dicoba dulu, baru kata kunci cuaca.
+ */
 export function extractLocation(text: string): string | null {
-  const patterns = [
-    new RegExp(`\\b(?:di|in|untuk|for|kota|wilayah)\\s+([\\p{L}][\\p{L}\\s.'-]{1,40}?)${LOCATION_END}`, "iu"),
-    new RegExp(`\\b(?:cuaca|weather|prakiraan|suhu)\\s+(?:kota\\s+)?([\\p{L}][\\p{L}\\s.'-]{1,40}?)${LOCATION_END}`, "iu")
-  ];
-  for (const re of patterns) {
-    const m = text.match(re);
-    if (!m) continue;
-    const candidate = m[1].trim().replace(/\s+/g, " ");
-    const first = candidate.split(" ")[0].toLowerCase();
-    if (candidate.length < 2 || LOCATION_STOP.has(first)) continue;
-    return candidate;
+  const words = text.replace(/\s+/g, " ").trim().split(" ");
+  const plain = (w: string) => w.toLowerCase().replace(/[^\p{L}]/gu, "");
+  for (const anchors of [LOCATION_PREP_ANCHORS, LOCATION_KEYWORD_ANCHORS]) {
+    for (let i = 0; i < words.length - 1; i++) {
+      if (!anchors.has(plain(words[i]))) continue;
+      const name = cleanLocationCandidate(words.slice(i + 1));
+      if (name) return name;
+    }
   }
   return null;
 }
@@ -164,11 +193,29 @@ function dayLabel(iso: string): string {
   return d.toLocaleDateString("id-ID", { timeZone: "UTC", weekday: "long", day: "numeric", month: "short" });
 }
 
+/** Cari koordinat. "Batu, Malang" -> cari "Batu", lalu pilih hasil yang cocok dengan petunjuk "Malang" / Indonesia. */
+async function geocode(location: string): Promise<any | null> {
+  const [primary, ...hintParts] = location.split(",").map((x) => x.trim()).filter(Boolean);
+  if (!primary) return null;
+  const hints = hintParts.join(" ").toLowerCase().split(/\s+/).filter((h) => h.length > 2);
+  const search = async (name: string) => {
+    const geo = await fetchJson(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=10&language=id&format=json`
+    );
+    return (geo?.results ?? []) as any[];
+  };
+  let results = await search(primary);
+  if (!results.length && hintParts.length) results = await search(hintParts.join(" "));
+  if (!results.length) return null;
+  const score = (r: any) => {
+    const area = [r.name, r.admin1, r.admin2, r.admin3, r.admin4].filter(Boolean).join(" ").toLowerCase();
+    return (hints.some((h) => area.includes(h)) ? 10 : 0) + (r.country_code === "ID" ? 3 : 0);
+  };
+  return results.map((r, idx) => ({ r, idx, sc: score(r) })).sort((a, b) => b.sc - a.sc || a.idx - b.idx)[0].r;
+}
+
 async function loadWeather(location: string): Promise<LiveContext | null> {
-  const geo = await fetchJson(
-    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=1&language=id&format=json`
-  );
-  const place = geo?.results?.[0];
+  const place = await geocode(location);
   if (!place) {
     return {
       block: wrap("cuaca", "Open-Meteo", `Lokasi "${clean(location, 60)}" tidak ditemukan. Minta pengguna menyebutkan nama kota yang lebih jelas.`),
@@ -294,11 +341,28 @@ async function getSearch(env: LiveEnv, query: string, news: boolean): Promise<Li
  * Ambil konteks real-time bila pertanyaan membutuhkannya. Mengembalikan null bila tidak perlu / gagal,
  * sehingga alur AI biasa tetap berjalan.
  */
+/** Hari yang ditanyakan: 0 = hari ini, 1 = besok, 2 = lusa, null = tidak disebut. */
+export function detectDay(text: string): number | null {
+  if (/\b(lusa)\b/i.test(text)) return 2;
+  if (/\b(besok|tomorrow|esok)\b/i.test(text)) return 1;
+  if (/\b(hari ini|sekarang|nanti|malam ini|sore ini|pagi ini|siang ini|today|tonight|now)\b/i.test(text)) return 0;
+  return null;
+}
+
+/** Beri tahu model hari mana yang ditanyakan supaya jawabannya langsung ke sasaran. */
+function withDayFocus(ctx: LiveContext | null, day: number | null): LiveContext | null {
+  if (!ctx || day === null || ctx.card?.type !== "weather") return ctx;
+  const target = ctx.card.days[day];
+  if (!target) return ctx;
+  const focus = `FOKUS: pengguna menanyakan ${target.label}. Jawab untuk hari itu lebih dulu (kondisi, suhu, peluang hujan), baru tambahkan ringkasan hari lain bila perlu.`;
+  return { ...ctx, block: ctx.block.replace("\n", `\n${focus}\n`) };
+}
+
 export async function getLiveContext(env: LiveEnv, text: string): Promise<LiveContext | null> {
   const intent = detectIntent(text);
   if (!intent) return null;
   try {
-    if (intent.kind === "weather") return await getWeather(env, intent.location);
+    if (intent.kind === "weather") return withDayFocus(await getWeather(env, intent.location), detectDay(text));
     return await getSearch(env, intent.query, intent.news);
   } catch (error) {
     console.error("LN AI live data failed:", error instanceof Error ? error.message : "unknown");
