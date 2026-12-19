@@ -19,6 +19,8 @@ export interface Env {
   GEMINI_API_KEY?: string;
   /** ID model Gemini (opsional). Kosong = GEMINI_DEFAULT_MODEL di ai.ts. Lihat daftar model gratis di Google AI Studio. */
   GEMINI_MODEL?: string;
+  /** ID model Gemini untuk membuat gambar (opsional). Kosong = gemini-2.5-flash-image di ai.ts. */
+  GEMINI_IMAGE_MODEL?: string;
   TURN_KEY_ID?: string;
   TURN_API_TOKEN?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
