@@ -13,6 +13,7 @@ import com.lnconnect.app.data.api.AiProofreadRequest
 import com.lnconnect.app.data.api.AiProofreadResponse
 import com.lnconnect.app.data.api.AiCardDto
 import com.lnconnect.app.data.api.AiReplyDto
+import com.lnconnect.app.data.api.AiTruncateRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -177,6 +178,14 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
             val response = aiApi.deleteConversation(conversationId)
             if (response.isSuccessful) Result.success(Unit)
             else Result.failure(IOException("Gagal menghapus percakapan (${response.code()})."))
+        } catch (error: Exception) { Result.failure(error) }
+
+    /** Hapus pesan di server mulai [fromCreatedAt] supaya riwayat model ikut terpotong saat pesan diedit. */
+    suspend fun truncateConversation(conversationId: String, fromCreatedAt: Long): Result<Unit> =
+        try {
+            val response = aiApi.truncateConversation(conversationId, AiTruncateRequest(fromCreatedAt))
+            if (response.isSuccessful) Result.success(Unit)
+            else Result.failure(IOException("Gagal mengedit pesan (${response.code()})."))
         } catch (error: Exception) { Result.failure(error) }
 
     suspend fun getMessages(conversationId: String): Result<List<AiMessageDto>> =

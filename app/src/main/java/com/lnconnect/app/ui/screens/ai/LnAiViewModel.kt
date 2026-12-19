@@ -13,7 +13,9 @@ import com.lnconnect.app.data.api.AiReplyDto
 import com.lnconnect.app.data.repo.AiStreamEvent
 import com.lnconnect.app.data.repo.AiStreamException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import com.lnconnect.app.data.media.MediaHelper
+import com.lnconnect.app.data.media.DocTools
 import com.lnconnect.app.data.media.PdfTools
 import com.lnconnect.app.data.repo.ProofreadHttpException
 import com.lnconnect.app.data.repo.AiRepository
@@ -56,10 +58,10 @@ private fun AiMessageDto.toUiMessage(): LnAiMessage {
             val who = head.substringBefore(": ", "")
             val text = head.substringAfter(": ", head)
             return LnAiMessage(role, content.substring(nl + 1), time = createdAt,
-                quote = LnAiQuote(if (who == "LN AI") "assistant" else "user", text))
+                quote = LnAiQuote(if (who == "LN AI") "assistant" else "user", text), serverTime = createdAt)
         }
     }
-    return LnAiMessage(role, content, time = createdAt)
+    return LnAiMessage(role, content, time = createdAt, serverTime = createdAt)
 }
 
 data class LnAiMessage(
@@ -75,7 +77,9 @@ data class LnAiMessage(
     val docName: String? = null,
     val docText: String? = null,
     /** Kartu visual cuaca/berita dari data real-time (hanya untuk balasan baru, tidak disimpan di riwayat). */
-    val cards: List<AiCardDto> = emptyList()
+    val cards: List<AiCardDto> = emptyList(),
+    /** Waktu simpan di server (created_at); dipakai sebagai titik potong saat pesan diedit. Null = belum/tidak tersimpan. */
+    val serverTime: Long? = null
 )
 data class LnAiUiState(
     val messages: List<LnAiMessage> = emptyList(),
@@ -99,6 +103,8 @@ data class LnAiUiState(
     /** PDF yang sedang dipelajari (mode belajar): nama file dan jumlah halaman. */
     val studyDocName: String? = null,
     val studyDocPages: Int = 0,
+    /** Ringkasan file terlampir untuk label, mis. "12 halaman", "8 slide", "3 lembar" (kosong bila tidak ada). */
+    val studyDocInfo: String = "",
     /** Langkah kerja yang sedang berjalan (pencarian data, dsb.) selama menunggu jawaban. */
     val steps: List<LnAiStep> = emptyList(),
     /** Jawaban yang sedang mengalir (belum final). */
@@ -151,6 +157,12 @@ class LnAiViewModel @Inject constructor(
         val message = if (typed.isEmpty() && imageUri != null) "Jelaskan gambar ini." else typed
         val current = _uiState.value
         if (message.isEmpty() || current.isSending) return
+        // File sudah terlampir dan pengguna minta dikoreksi -> jalankan koreksi dokumen, bukan tanya jawab.
+        if (imageUri == null && studyText != null && wantsProofread(message)) {
+            _uiState.update { it.copy(replyTarget = null) }
+            proofreadAttached(message)
+            return
+        }
         // ID percakapan dibuat di sisi aplikasi supaya tetap konsisten walau permintaan dibatalkan.
         val conversationId = current.conversationId ?: UUID.randomUUID().toString()
         prefs.edit().putString(KEY_LAST_CONVERSATION, conversationId).apply()
@@ -185,7 +197,13 @@ class LnAiViewModel @Inject constructor(
                 }
             }
             val docContext = studyName?.let {
-                studyText?.let { full -> withContext(Dispatchers.Default) { PdfTools.selectRelevant(full, message) } }
+                studyText?.let { full ->
+                    withContext(Dispatchers.Default) {
+                        val picked = PdfTools.selectRelevant(full, message)
+                        // Beri tahu model bila yang dikirim hanya sebagian file, agar tidak mengklaim total/rata-rata seluruh file.
+                        if (picked.length < full.length) "(Catatan: ini hanya bagian file yang paling relevan dengan pertanyaan; file aslinya lebih panjang.)\n\n$picked" else picked
+                    }
+                }
             }
             val docNameSent = studyName?.takeIf { docContext != null }
             val imageMime = imageBase64?.let { "image/jpeg" }
@@ -210,7 +228,7 @@ class LnAiViewModel @Inject constructor(
                 _uiState.update { it.copy(steps = listOf(LnAiStep("retry", "Koneksi lambat, mencoba lagi...", null, false))) }
                 repository.sendMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto)
                     .also { ensureActive() }
-                    .onSuccess { response -> finishAnswer(response.answer, response.conversationId, response.cards) }
+                    .onSuccess { response -> finishAnswer(response.answer, response.conversationId, response.cards, response.createdAt) }
                     .onFailure { error -> failSending(error.message) }
             } else {
                 failSending(failure.message)
@@ -233,7 +251,7 @@ class LnAiViewModel @Inject constructor(
                 deltaBuffer.append(event.text)
                 if (SystemClock.uptimeMillis() - lastDeltaFlush >= 60L) flushDelta()
             }
-            is AiStreamEvent.Done -> finishAnswer(event.answer, event.conversationId.ifBlank { null }, null)
+            is AiStreamEvent.Done -> finishAnswer(event.answer, event.conversationId.ifBlank { null }, null, event.createdAt)
         }
     }
 
@@ -249,14 +267,20 @@ class LnAiViewModel @Inject constructor(
     }
 
     /** Pasang jawaban final menggantikan teks yang sedang mengalir. [cards] null = pakai kartu yang sudah tiba lewat stream. */
-    private fun finishAnswer(answer: String, conversationId: String?, cards: List<AiCardDto>?) {
+    private fun finishAnswer(answer: String, conversationId: String?, cards: List<AiCardDto>?, serverTime: Long? = null) {
         deltaBuffer.setLength(0)
         _uiState.update { st ->
             val doneSteps = st.steps.filter { it.id != "retry" }.map { it.copy(done = true) }
             // Ringkasan langkah hanya berguna bila ada pencarian data; selain itu disembunyikan agar tidak ramai.
             val shownSteps = if (doneSteps.any { it.id == "search" }) doneSteps else emptyList()
+            // Pesan pengguna di giliran ini disimpan server pada waktu [serverTime]; balasan AI +1 ms.
+            val stamp = serverTime?.takeIf { it > 0 }
+            val stamped = if (stamp != null) {
+                val lastUser = st.messages.indexOfLast { it.role == "user" }
+                if (lastUser >= 0) st.messages.toMutableList().also { it[lastUser] = it[lastUser].copy(serverTime = stamp) } else st.messages
+            } else st.messages
             st.copy(
-                messages = st.messages + LnAiMessage("assistant", answer, cards = cards ?: st.streamingCards, steps = shownSteps),
+                messages = stamped + LnAiMessage("assistant", answer, cards = cards ?: st.streamingCards, steps = shownSteps, serverTime = stamp?.plus(1)),
                 conversationId = conversationId ?: st.conversationId,
                 isSending = false, error = null, progress = null,
                 steps = emptyList(), streamingText = "", streamingCards = emptyList()
@@ -271,6 +295,36 @@ class LnAiViewModel @Inject constructor(
                 isSending = false, progress = null, steps = emptyList(), streamingText = "", streamingCards = emptyList(),
                 error = message ?: "Tidak dapat menghubungi LN AI."
             )
+        }
+    }
+
+    // ---------- Edit pesan yang sudah dikirim ----------
+    /**
+     * Ganti isi pesan pengguna ke-[index] lalu kirim ulang: pesan itu dan semua yang sesudahnya dibuang
+     * (di layar dan di server, agar riwayat yang dibaca LN AI konsisten), lalu LN AI menjawab ulang.
+     */
+    fun editAndResend(index: Int, newText: String) {
+        val st = _uiState.value
+        if (st.isSending || st.isGeneratingImage) return
+        val target = st.messages.getOrNull(index) ?: return
+        if (target.role != "user" || target.imagePath != null) return
+        val text = newText.trim()
+        if (text.isEmpty()) return
+        val convId = st.conversationId
+        // Titik potong di server: waktu simpan pesan pertama (sejak pesan ini) yang sudah tercatat di sana.
+        val cutAt = st.messages.drop(index).firstNotNullOfOrNull { it.serverTime }
+        val previous = st.messages
+        voice.stop()
+        _uiState.update { it.copy(messages = previous.take(index), replyTarget = target.quote, speakingIndex = -1, error = null) }
+        viewModelScope.launch {
+            if (convId != null && cutAt != null) {
+                val result = repository.truncateConversation(convId, cutAt)
+                if (result.isFailure) {
+                    _uiState.update { it.copy(messages = previous, replyTarget = null, notice = result.exceptionOrNull()?.message ?: "Gagal mengedit pesan.") }
+                    return@launch
+                }
+            }
+            sendMessage(text)
         }
     }
 
@@ -306,7 +360,7 @@ class LnAiViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 messages = emptyList(), conversationId = id, isRestoring = true, isSending = false,
-                progress = null, error = null, speakingIndex = -1, studyDocName = null, studyDocPages = 0,
+                progress = null, error = null, speakingIndex = -1, studyDocName = null, studyDocPages = 0, studyDocInfo = "",
                 steps = emptyList(), streamingText = "", streamingCards = emptyList(), replyTarget = null
             )
         }
@@ -404,33 +458,38 @@ class LnAiViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(isSending = false, progress = null, error = message)
     }
 
-    /** Lampirkan PDF untuk dipelajari. Teks dibaca di HP; tiap pertanyaan hanya mengirim bagian yang relevan. */
-    fun attachStudyPdf(uri: Uri) {
+    /**
+     * Lampirkan file apa saja (PDF, Word, Excel, PowerPoint, teks, CSV, dll). Teks dibaca di HP;
+     * tiap pertanyaan hanya mengirim bagian yang relevan. [thenProofread] langsung menjalankan koreksi setelah file siap.
+     */
+    fun attachDocument(uri: Uri, thenProofread: Boolean = false) {
         val current = _uiState.value
         if (current.isSending) return
         val fileName = PdfTools.displayName(context, uri)
-        _uiState.value = current.copy(isSending = true, error = null, progress = "Membaca PDF...")
+        _uiState.value = current.copy(isSending = true, error = null, progress = "Membaca file...")
         sendJob = viewModelScope.launch {
-            val pdf = withContext(Dispatchers.IO) { runCatching { PdfTools.extractForStudy(context, uri) } }
+            val doc = withContext(Dispatchers.IO) { runCatching { DocTools.extract(context, uri, fileName) } }
                 .getOrElse { err ->
                     ensureActive()
-                    _uiState.update { st -> st.copy(isSending = false, progress = null, error = err.message ?: "PDF tidak dapat dibaca.") }
+                    _uiState.update { st -> st.copy(isSending = false, progress = null, error = err.message ?: "File tidak dapat dibaca.") }
                     return@launch
                 }
             ensureActive()
-            studyText = pdf.text
+            studyText = doc.text
+            val label = if (doc.info.isNotEmpty()) " (${doc.info})" else ""
             _uiState.update { st ->
                 st.copy(
-                    isSending = false, progress = null, studyDocName = fileName, studyDocPages = pdf.pageCount,
-                    notice = "PDF siap (${pdf.pageCount} halaman). Tanyakan bagian yang ingin dipelajari."
+                    isSending = false, progress = null, studyDocName = fileName, studyDocPages = 0, studyDocInfo = doc.info,
+                    notice = "File siap$label. Tanyakan isinya, atau ketik \u201Ckoreksi\u201D untuk memperbaiki ejaan."
                 )
             }
+            if (thenProofread) proofreadAttached("Tolong koreksi dokumen ini.")
         }
     }
 
     fun removeStudyPdf() {
         studyText = null
-        _uiState.update { it.copy(studyDocName = null, studyDocPages = 0) }
+        _uiState.update { it.copy(studyDocName = null, studyDocPages = 0, studyDocInfo = "") }
     }
 
     /** Baca PDF, koreksi per bagian lewat LN AI, lalu tampilkan hasil yang siap diekspor. */
@@ -445,59 +504,86 @@ class LnAiViewModel @Inject constructor(
         sendJob = viewModelScope.launch {
             val pdf = withContext(Dispatchers.IO) { runCatching { PdfTools.extractText(context, uri) } }
                 .getOrElse { failProofread(it.message ?: "PDF tidak dapat dibaca."); return@launch }
-
-            var text = pdf.text
-            var trimmed = false
-            if (text.length > PdfTools.MAX_CHARS) {
-                val cut = text.lastIndexOf("\n\n", PdfTools.MAX_CHARS).takeIf { it > 0 } ?: PdfTools.MAX_CHARS
-                text = text.substring(0, cut); trimmed = true
-            }
-            val chunks = PdfTools.chunk(text)
-            val out = StringBuilder()
-            var changed = 0; var skipped = 0; var failed = 0; var limitHit = false
-
-            for ((i, chunk) in chunks.withIndex()) {
-                if (out.isNotEmpty()) out.append("\n\n")
-                if (limitHit) { out.append(chunk); continue }
-                _uiState.value = _uiState.value.copy(progress = "Mengoreksi bagian ${i + 1} dari ${chunks.size}...")
-                var result = repository.proofread(chunk)
-                val firstError = result.exceptionOrNull()
-                if (firstError != null && !(firstError is ProofreadHttpException && firstError.code == 429)) {
-                    result = repository.proofread(chunk) // coba ulang sekali
-                }
-                ensureActive()
-                val response = result.getOrNull()
-                val error = result.exceptionOrNull()
-                when {
-                    response != null -> {
-                        out.append(response.corrected)
-                        if (response.skipped) skipped++ else if (response.corrected.trim() != chunk.trim()) changed++
-                    }
-                    error is ProofreadHttpException && error.code == 429 -> {
-                        limitHit = true; out.append(chunk)
-                        if (i == 0) { failProofread(error.message ?: "Batas pemakaian tercapai."); return@launch }
-                    }
-                    else -> { failed++; out.append(chunk) }
-                }
-            }
-            if (failed == chunks.size) { failProofread("Koreksi gagal. Periksa koneksi lalu coba lagi."); return@launch }
-
-            val summary = buildString {
-                append("Koreksi selesai ✨\n")
-                append("• ${pdf.pageCount} halaman, ${chunks.size} bagian\n")
-                append("• $changed bagian diperbaiki")
-                if (skipped > 0) append("\n• $skipped bagian dilewati karena hasil AI tidak meyakinkan (dibiarkan seperti asli)")
-                if (failed > 0) append("\n• $failed bagian gagal diproses (dibiarkan seperti asli)")
-                if (limitHit) append("\n• Batas pemakaian tercapai, sisa dokumen belum dikoreksi")
-                if (trimmed) append("\n• Dokumen terlalu panjang, hanya sebagian awal yang diproses")
-            }
-            _uiState.value = _uiState.value.copy(
-                messages = _uiState.value.messages + LnAiMessage(
-                    "assistant", summary, docName = fileName, docText = out.toString().trim()
-                ),
-                isSending = false, progress = null, error = null
-            )
+            proofreadText(fileName, pdf.text, "${pdf.pageCount} halaman, ")
         }
+    }
+
+    /** Koreksi file yang sudah terlampir (semua format), dipicu dari kalimat pengguna seperti "koreksi dokumen ini". */
+    private fun proofreadAttached(userMessage: String) {
+        val current = _uiState.value
+        val full = studyText ?: return
+        val fileName = current.studyDocName ?: "dokumen"
+        _uiState.value = current.copy(
+            messages = current.messages + LnAiMessage("user", "📄 $fileName\n$userMessage"),
+            isSending = true, error = null, progress = "Menyiapkan koreksi..."
+        )
+        sendJob = viewModelScope.launch {
+            val info = current.studyDocInfo
+            proofreadText(fileName, full, if (info.isNotEmpty()) "$info, " else "")
+        }
+    }
+
+    private fun wantsProofread(message: String): Boolean {
+        val m = message.lowercase()
+        val verb = Regex("\\b(koreksi|proofread|periksa|perbaiki|cek)\\b").containsMatchIn(m)
+        val target = Regex("\\b(ejaan|typo|salah ketik|tata bahasa|dokumen ini|file ini|naskah|tulisan)\\b").containsMatchIn(m)
+        val bare = m.length <= 25 && Regex("^(tolong )?(koreksi|proofread)\\b").containsMatchIn(m)
+        return (verb && target) || bare
+    }
+
+    /** Inti koreksi: potong per bagian, koreksi lewat server, lalu tampilkan ringkasan + hasil yang bisa disimpan sebagai PDF. */
+    private suspend fun CoroutineScope.proofreadText(fileName: String, fullText: String, sizeLabel: String) {
+        var text = fullText
+        var trimmed = false
+        if (text.length > PdfTools.MAX_CHARS) {
+            val cut = text.lastIndexOf("\n\n", PdfTools.MAX_CHARS).takeIf { it > 0 } ?: PdfTools.MAX_CHARS
+            text = text.substring(0, cut); trimmed = true
+        }
+        val chunks = PdfTools.chunk(text)
+        val out = StringBuilder()
+        var changed = 0; var skipped = 0; var failed = 0; var limitHit = false
+
+        for ((i, chunk) in chunks.withIndex()) {
+            if (out.isNotEmpty()) out.append("\n\n")
+            if (limitHit) { out.append(chunk); continue }
+            _uiState.value = _uiState.value.copy(progress = "Mengoreksi bagian ${i + 1} dari ${chunks.size}...")
+            var result = repository.proofread(chunk)
+            val firstError = result.exceptionOrNull()
+            if (firstError != null && !(firstError is ProofreadHttpException && firstError.code == 429)) {
+                result = repository.proofread(chunk) // coba ulang sekali
+            }
+            ensureActive()
+            val response = result.getOrNull()
+            val error = result.exceptionOrNull()
+            when {
+                response != null -> {
+                    out.append(response.corrected)
+                    if (response.skipped) skipped++ else if (response.corrected.trim() != chunk.trim()) changed++
+                }
+                error is ProofreadHttpException && error.code == 429 -> {
+                    limitHit = true; out.append(chunk)
+                    if (i == 0) { failProofread(error.message ?: "Batas pemakaian tercapai."); return }
+                }
+                else -> { failed++; out.append(chunk) }
+            }
+        }
+        if (failed == chunks.size) { failProofread("Koreksi gagal. Periksa koneksi lalu coba lagi."); return }
+
+        val summary = buildString {
+            append("Koreksi selesai ✨\n")
+            append("• ${sizeLabel}${chunks.size} bagian\n")
+            append("• $changed bagian diperbaiki")
+            if (skipped > 0) append("\n• $skipped bagian dilewati karena hasil AI tidak meyakinkan (dibiarkan seperti asli)")
+            if (failed > 0) append("\n• $failed bagian gagal diproses (dibiarkan seperti asli)")
+            if (limitHit) append("\n• Batas pemakaian tercapai, sisa dokumen belum dikoreksi")
+            if (trimmed) append("\n• Dokumen terlalu panjang, hanya sebagian awal yang diproses")
+        }
+        _uiState.value = _uiState.value.copy(
+            messages = _uiState.value.messages + LnAiMessage(
+                "assistant", summary, docName = fileName, docText = out.toString().trim()
+            ),
+            isSending = false, progress = null, error = null
+        )
     }
 
     /** Simpan teks hasil koreksi sebagai PDF baru ke [uri] pilihan user. */

@@ -67,6 +67,10 @@ data class AiMessageDto(val id: String, val role: String, val content: String, @
 @Serializable
 data class AiMessagesResponse(val messages: List<AiMessageDto> = emptyList())
 
+/** Edit pesan: hapus pesan mulai [fromCreatedAt] (waktu simpan di server) ke bawah. */
+@Serializable
+data class AiTruncateRequest(@SerialName("from_created_at") val fromCreatedAt: Long)
+
 @Serializable
 data class AiImageRequest(val prompt: String)
 @Serializable
@@ -104,6 +108,8 @@ interface AiApi {
     suspend fun getConversations(): Response<AiConversationsResponse>
     @DELETE("api/ai/conversations/{id}")
     suspend fun deleteConversation(@Path("id") conversationId: String): Response<Unit>
+    @POST("api/ai/conversations/{id}/truncate")
+    suspend fun truncateConversation(@Path("id") conversationId: String, @Body request: AiTruncateRequest): Response<Unit>
     @GET("api/ai/conversations/{id}/messages")
     suspend fun getMessages(@Path("id") conversationId: String): Response<AiMessagesResponse>
 }

@@ -72,7 +72,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Image
@@ -172,17 +174,25 @@ fun LnAiScreen(
     val lockedChats by ChatLockStore.locked.collectAsStateWithLifecycle()
     val greetingTime = remember { System.currentTimeMillis() }
     val clipboard = LocalClipboardManager.current
-    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { viewModel.proofreadPdf(it) }
-    }
-    val studyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { viewModel.attachStudyPdf(it) }
-    }
     var viewerPath by remember { mutableStateOf<String?>(null) }
     var pendingImage by remember { mutableStateOf<Uri?>(null) }
+    // true bila file dipilih dari saran "Koreksi dokumenku": setelah file terbaca, koreksi langsung dijalankan.
+    var proofreadAfterPick by remember { mutableStateOf(false) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val thenProofread = proofreadAfterPick
+        proofreadAfterPick = false
+        if (uri != null) {
+            // Foto yang dipilih lewat tombol "File" diperlakukan sebagai lampiran gambar.
+            if (context.contentResolver.getType(uri)?.startsWith("image/") == true) { pendingImage = uri; imageMode = false }
+            else viewModel.attachDocument(uri, thenProofread)
+        }
+    }
     var attachMenuOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AiConversationDto?>(null) }
+    // Edit pesan terkirim: indeks pesan yang diedit dan teks di kolom edit.
+    var editIndex by remember { mutableStateOf<Int?>(null) }
+    var editText by remember { mutableStateOf("") }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) { pendingImage = uri; imageMode = false }
     }
@@ -352,11 +362,13 @@ fun LnAiScreen(
                                 suggestions.forEach { (icon, label, example) ->
                                     SuggestionRow(icon, label) { prompt = example }
                                 }
-                                SuggestionRow(Icons.Rounded.AttachFile, "Pelajari PDF-ku dengan penjelasan dan animasi.") {
-                                    studyPicker.launch(arrayOf("application/pdf"))
+                                SuggestionRow(Icons.Rounded.AttachFile, "Analisis atau pelajari file-ku (PDF, Word, Excel, PowerPoint, dll).") {
+                                    proofreadAfterPick = false
+                                    filePicker.launch(arrayOf("*/*"))
                                 }
-                                SuggestionRow(Icons.Rounded.Spellcheck, "Koreksi file PDF-ku dan simpan jadi PDF baru.") {
-                                    pdfPicker.launch(arrayOf("application/pdf"))
+                                SuggestionRow(Icons.Rounded.Spellcheck, "Koreksi dokumenku dan simpan jadi PDF baru.") {
+                                    proofreadAfterPick = true
+                                    filePicker.launch(arrayOf("*/*"))
                                 }
                                 SuggestionRow(Icons.Rounded.Image, "Buat gambar dan kirim hasilnya ke chat.") {
                                     imageMode = true
@@ -417,12 +429,26 @@ fun LnAiScreen(
                                         Text(message.content, color = Color.White, style = MaterialTheme.typography.bodyLarge)
                                     }
                                 }
-                                Text(
-                                    formatTime(message.time),
-                                    Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!state.isSending && !state.isGeneratingImage && message.imagePath == null && message.docText == null) {
+                                        IconButton(
+                                            onClick = {
+                                                // Pesan mode belajar diawali baris "📄 nama.pdf"; yang diedit hanya isi pertanyaannya.
+                                                editText = if (message.content.startsWith("📄 ")) message.content.substringAfter('\n', message.content) else message.content
+                                                editIndex = index
+                                            },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit pesan", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Text(
+                                        formatTime(message.time),
+                                        Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                        color = colors.textSecondary,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -597,9 +623,9 @@ fun LnAiScreen(
                                     .testTag("ln_ai_study_chip"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Description, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(16.dp))
                                 Text(
-                                    "  $docName · ${state.studyDocPages} hal",
+                                    if (state.studyDocInfo.isNotEmpty()) "  $docName · ${state.studyDocInfo}" else "  $docName",
                                     color = colors.textPrimary,
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
@@ -607,7 +633,7 @@ fun LnAiScreen(
                                     modifier = Modifier.widthIn(max = 220.dp)
                                 )
                                 IconButton(onClick = { viewModel.removeStudyPdf() }, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Lepas PDF", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Rounded.Close, contentDescription = "Lepas file", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
                                 }
                             }
                         }
@@ -623,7 +649,7 @@ fun LnAiScreen(
                                     when {
                                         imageMode -> "Deskripsikan gambar yang ingin dibuat..."
                                         pendingImage != null -> "Tanyakan sesuatu tentang gambar ini..."
-                                        state.studyDocName != null -> "Tanyakan bagian PDF, mis. “hidrokel”..."
+                                        state.studyDocName != null -> "Tanyakan isi file, mis. “hidrokel”, atau ketik “koreksi”..."
                                         else -> "Tanya LN AI apa saja..."
                                     }
                                 )
@@ -651,7 +677,7 @@ fun LnAiScreen(
                                 }
                                 DropdownMenu(expanded = attachMenuOpen, onDismissRequest = { attachMenuOpen = false }) {
                                     DropdownMenuItem(
-                                        text = { Text("Foto dari galeri") },
+                                        text = { Text("Foto") },
                                         leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
                                         onClick = {
                                             attachMenuOpen = false
@@ -659,19 +685,12 @@ fun LnAiScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("PDF untuk dipelajari") },
-                                        leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                                        text = { Text("File (PDF, Word, Excel, dll)") },
+                                        leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
                                         onClick = {
                                             attachMenuOpen = false
-                                            studyPicker.launch(arrayOf("application/pdf"))
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("PDF untuk dikoreksi") },
-                                        leadingIcon = { Icon(Icons.Rounded.AttachFile, contentDescription = null) },
-                                        onClick = {
-                                            attachMenuOpen = false
-                                            pdfPicker.launch(arrayOf("application/pdf"))
+                                            proofreadAfterPick = false
+                                            filePicker.launch(arrayOf("*/*"))
                                         }
                                     )
                                 }
@@ -802,6 +821,36 @@ fun LnAiScreen(
                 }
             }
         }
+    }
+
+    editIndex?.let { index ->
+        AlertDialog(
+            onDismissRequest = { editIndex = null },
+            title = { Text("Edit pesan") },
+            text = {
+                Column {
+                    TextField(
+                        value = editText,
+                        onValueChange = { editText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 8
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Jawaban LN AI untuk pesan ini dan pesan sesudahnya akan diganti dengan jawaban baru.",
+                        color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editText.isNotBlank(),
+                    onClick = { viewModel.editAndResend(index, editText); editIndex = null }
+                ) { Text("Kirim ulang") }
+            },
+            dismissButton = { TextButton(onClick = { editIndex = null }) { Text("Batal") } }
+        )
     }
 
     deleteTarget?.let { target ->
