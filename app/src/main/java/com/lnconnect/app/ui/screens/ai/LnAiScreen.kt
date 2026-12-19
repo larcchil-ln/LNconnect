@@ -44,6 +44,8 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -111,6 +113,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Typography
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -141,6 +144,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -158,6 +163,7 @@ import com.lnconnect.app.ui.screens.chatroom.MarkdownText
 import com.lnconnect.app.data.local.ChatLockStore
 import com.lnconnect.app.ui.theme.LNTheme
 import java.io.File
+import com.lnconnect.app.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -174,6 +180,49 @@ private fun formatTime(millis: Long): String =
 fun LnAiScreen(
     onBack: () -> Unit,
     viewModel: LnAiViewModel = hiltViewModel()
+) {
+    // Font Poppins khusus layar LN AI: huruf bulat, lapang, dan jelas dibaca di layar HP.
+    val typography = MaterialTheme.typography
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme,
+        typography = remember(typography) { typography.withFamily(LnAiFontFamily) },
+        shapes = MaterialTheme.shapes
+    ) {
+        LnAiScreenContent(onBack, viewModel)
+    }
+}
+
+private val LnAiFontFamily = FontFamily(
+    Font(R.font.poppins_regular, FontWeight.Normal),
+    Font(R.font.poppins_medium, FontWeight.Medium),
+    Font(R.font.poppins_bold, FontWeight.SemiBold),
+    Font(R.font.poppins_bold, FontWeight.Bold)
+)
+
+private fun Typography.withFamily(family: FontFamily) = Typography(
+    displayLarge = displayLarge.copy(fontFamily = family),
+    displayMedium = displayMedium.copy(fontFamily = family),
+    displaySmall = displaySmall.copy(fontFamily = family),
+    headlineLarge = headlineLarge.copy(fontFamily = family),
+    headlineMedium = headlineMedium.copy(fontFamily = family),
+    headlineSmall = headlineSmall.copy(fontFamily = family),
+    titleLarge = titleLarge.copy(fontFamily = family),
+    titleMedium = titleMedium.copy(fontFamily = family),
+    titleSmall = titleSmall.copy(fontFamily = family),
+    // Isi chat sedikit lebih kecil & renggang dari bawaan karena Poppins lebih lebar.
+    bodyLarge = bodyLarge.copy(fontFamily = family, fontSize = 15.sp, lineHeight = 23.sp),
+    bodyMedium = bodyMedium.copy(fontFamily = family, fontSize = 13.5.sp, lineHeight = 20.sp),
+    bodySmall = bodySmall.copy(fontFamily = family),
+    labelLarge = labelLarge.copy(fontFamily = family),
+    labelMedium = labelMedium.copy(fontFamily = family),
+    labelSmall = labelSmall.copy(fontFamily = family)
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LnAiScreenContent(
+    onBack: () -> Unit,
+    viewModel: LnAiViewModel
 ) {
     BackHandler(onBack = onBack)
     val colors = LNTheme.colors
@@ -206,6 +255,8 @@ fun LnAiScreen(
     var attachMenuOpen by remember { mutableStateOf(false) }
     var modelMenuOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
+    // 0 = Percakapan, 1 = Semua prompt.
+    var historyTab by remember { mutableStateOf(0) }
     var deleteTarget by remember { mutableStateOf<AiConversationDto?>(null) }
     // Edit pesan terkirim: indeks pesan yang diedit dan teks di kolom edit.
     var editIndex by remember { mutableStateOf<Int?>(null) }
@@ -342,7 +393,7 @@ fun LnAiScreen(
                     Text("LN AI", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("Asisten Pintar LNConnect", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
                 }
-                IconButton(onClick = { viewModel.loadConversations(); historyOpen = true }) {
+                IconButton(onClick = { viewModel.loadConversations(); viewModel.loadPrompts(); historyOpen = true }) {
                     Icon(Icons.Rounded.History, contentDescription = "Riwayat", tint = Color.White)
                 }
                 Box {
@@ -483,32 +534,46 @@ fun LnAiScreen(
                     if (isUser) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             Column(Modifier.fillMaxWidth(0.88f), horizontalAlignment = Alignment.End) {
+                                // Foto bersih seperti di chat biasa: hanya gambarnya, tanpa frame/latar berwarna.
+                                message.imagePath?.let { path ->
+                                    LnAiUserPhoto(path) { viewerPath = path }
+                                    Spacer(Modifier.height(6.dp))
+                                }
                                 Surface(color = colors.primaryStart, shape = RoundedCornerShape(22.dp)) {
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                         message.quote?.let { quote ->
                                             LnAiQuoteBlock(quote, onDark = true)
                                             Spacer(Modifier.height(8.dp))
                                         }
-                                        message.imagePath?.let { path ->
-                                            AsyncImage(
-                                                model = File(path),
-                                                contentDescription = "Gambar yang dilampirkan",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(180.dp).clip(RoundedCornerShape(14.dp))
-                                                    .clickable { viewerPath = path }
-                                            )
-                                            Spacer(Modifier.height(8.dp))
-                                        }
                                         Text(message.content, color = Color.White, style = MaterialTheme.typography.bodyLarge)
                                     }
                                 }
+                                // Pesan mode belajar diawali baris "📄 nama.pdf"; yang disalin/diedit hanya isi pertanyaannya.
+                                val promptText = if (message.content.startsWith("📄 ")) message.content.substringAfter('\n', message.content) else message.content
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (!state.isSending && !state.isGeneratingImage && message.imagePath == null && message.docText == null) {
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(promptText))
+                                            Toast.makeText(context, "Prompt disalin", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin prompt", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                    if (!state.isSending && !state.isGeneratingImage && message.docText == null) {
                                         IconButton(
                                             onClick = {
-                                                // Pesan mode belajar diawali baris "📄 nama.pdf"; yang diedit hanya isi pertanyaannya.
-                                                editText = if (message.content.startsWith("📄 ")) message.content.substringAfter('\n', message.content) else message.content
-                                                editIndex = index
+                                                val photo = message.imagePath
+                                                if (photo != null) {
+                                                    // Pesan berfoto: muat ulang foto + prompt ke kolom ketik supaya bisa diubah lalu dikirim lagi.
+                                                    prompt = promptText
+                                                    pendingImage = Uri.fromFile(File(photo))
+                                                    imageMode = state.messages.getOrNull(index + 1)?.let { it.role == "assistant" && it.imagePath != null } == true
+                                                    Toast.makeText(context, "Foto dan prompt dimuat ke kolom ketik", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    editText = promptText
+                                                    editIndex = index
+                                                }
                                             },
                                             modifier = Modifier.size(30.dp)
                                         ) {
@@ -720,8 +785,9 @@ fun LnAiScreen(
                             placeholder = {
                                 Text(
                                     when {
+                                        imageMode && pendingImage != null -> "Tulis cara mengedit foto, mis. “jadikan karikatur”..."
                                         imageMode -> "Deskripsikan gambar yang ingin dibuat..."
-                                        pendingImage != null -> "Tanyakan sesuatu tentang gambar ini..."
+                                        pendingImage != null -> "Tanya soal foto, atau minta diedit (mis. “ganti latar jadi pantai”)..."
                                         state.studyDocName != null -> "Tanyakan isi file, mis. “hidrokel”, atau ketik “koreksi”..."
                                         else -> "Tanya LN AI apa saja..."
                                     }
@@ -768,11 +834,16 @@ fun LnAiScreen(
                                     )
                                 }
                             }
+                            // Chip bisa digeser ke samping supaya tombol mic/kirim di kanan selalu utuh dan sejajar.
+                            Row(
+                                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                             Row(
                                 Modifier.clip(RoundedCornerShape(50))
                                     .background(if (imageMode) colors.primaryStart else Color.Transparent)
                                     .border(1.dp, if (imageMode) Color.Transparent else colors.outline, RoundedCornerShape(50))
-                                    .clickable(enabled = !state.isSending) { imageMode = !imageMode; if (imageMode) pendingImage = null }
+                                    .clickable(enabled = !state.isSending) { imageMode = !imageMode }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -783,7 +854,7 @@ fun LnAiScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    "  Buat gambar",
+                                    if (pendingImage != null) "  Edit gambar" else "  Buat gambar",
                                     color = if (imageMode) Color.White else colors.textSecondary,
                                     style = MaterialTheme.typography.labelLarge
                                 )
@@ -806,7 +877,7 @@ fun LnAiScreen(
                                         style = MaterialTheme.typography.labelLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 96.dp)
+                                        modifier = Modifier.widthIn(max = 150.dp)
                                     )
                                     Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
                                 }
@@ -831,7 +902,7 @@ fun LnAiScreen(
                                     }
                                 }
                             }
-                            Spacer(Modifier.weight(1f))
+                            }
                             val canSendNow = prompt.isNotBlank() || pendingImage != null
                             val showStop = state.isSending
                             val showMic = !showStop && !canSendNow && !imageMode
@@ -841,7 +912,7 @@ fun LnAiScreen(
                                     when {
                                         showStop -> viewModel.stopGenerating()
                                         showMic -> openVoiceMode()
-                                        imageMode -> { viewModel.generateImage(prompt); prompt = "" }
+                                        imageMode -> { viewModel.generateImage(prompt, pendingImage); prompt = ""; pendingImage = null }
                                         else -> {
                                             viewModel.sendMessage(prompt, pendingImage)
                                             prompt = ""; pendingImage = null
@@ -849,7 +920,7 @@ fun LnAiScreen(
                                     }
                                 },
                                 enabled = enabledAction,
-                                modifier = Modifier.size(46.dp).clip(CircleShape).background(
+                                modifier = Modifier.padding(start = 6.dp).size(46.dp).clip(CircleShape).background(
                                     if (enabledAction) Brush.linearGradient(listOf(colors.primaryEnd, colors.primaryStart))
                                     else Brush.linearGradient(listOf(colors.primaryStart.copy(alpha = 0.4f), colors.primaryStart.copy(alpha = 0.4f)))
                                 )
@@ -876,7 +947,15 @@ fun LnAiScreen(
         AnimatedVisibility(visible = voiceOpen, enter = fadeIn(), exit = fadeOut()) {
             LnAiVoiceModeScreen(
                 controller = viewModel.voiceMode,
-                languageLabel = LnAiVoiceLanguages.firstOrNull { it.first == state.voiceLang }?.second ?: "Indonesia",
+                voices = state.voices,
+                selectedVoice = state.selectedVoice,
+                onSelectVoice = viewModel::selectVoice,
+                models = state.models,
+                selectedModel = state.selectedModel,
+                onSelectModel = viewModel::selectModel,
+                languages = LnAiVoiceLanguages,
+                selectedLang = state.voiceLang,
+                onSelectLang = viewModel::setVoiceLanguage,
                 wakeHint = state.wakeEnabled,
                 onClose = { viewModel.stopVoiceMode() }
             )
@@ -891,7 +970,7 @@ fun LnAiScreen(
             containerColor = colors.surface
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 12.dp)) {
-                Text("Riwayat percakapan", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Riwayat", color = colors.textPrimary, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(12.dp))
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
@@ -905,8 +984,63 @@ fun LnAiScreen(
                     Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White)
                     Text("  Percakapan baru", color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Percakapan", "Semua prompt").forEachIndexed { i, label ->
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50))
+                                .background(if (historyTab == i) colors.primaryStart else Color.Transparent)
+                                .border(1.dp, if (historyTab == i) Color.Transparent else colors.outline, RoundedCornerShape(50))
+                                .clickable { historyTab = i }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                label,
+                                color = if (historyTab == i) Color.White else colors.textSecondary,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 when {
+                    historyTab == 1 ->
+                        if (state.prompts.isEmpty()) {
+                            Text("Belum ada prompt. Semua yang kamu ketik ke LN AI akan tercatat di sini.", color = colors.textSecondary, modifier = Modifier.padding(vertical = 24.dp))
+                        } else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+                            items(state.prompts, key = { it.id }) { item ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                        .clickable { viewModel.openConversation(item.conversationId); historyOpen = false }
+                                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            item.text,
+                                            color = colors.textPrimary,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(
+                                            SimpleDateFormat("d MMM yyyy, HH.mm", Locale("id", "ID")).format(Date(item.createdAt)),
+                                            color = colors.textSecondary,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        clipboard.setText(AnnotatedString(item.text))
+                                        Toast.makeText(context, "Prompt disalin", Toast.LENGTH_SHORT).show()
+                                    }) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin prompt", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { prompt = item.text; historyOpen = false }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Pakai lagi", tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
                     state.historyLoading && state.conversations.isEmpty() ->
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = colors.primaryStart)
@@ -1063,6 +1197,24 @@ fun LnAiScreen(
             dismissButton = { TextButton(onClick = { shareImagePath = null }) { Text("Batal") } }
         )
     }
+}
+
+/** Foto pesan pengguna tanpa frame (sama seperti foto di chat biasa): rasio asli, sudut membulat. */
+@Composable
+private fun LnAiUserPhoto(path: String, onClick: () -> Unit) {
+    val ratio = remember(path) {
+        runCatching {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) (bounds.outWidth.toFloat() / bounds.outHeight).coerceIn(0.62f, 1.65f) else 1f
+        }.getOrDefault(1f)
+    }
+    AsyncImage(
+        model = File(path),
+        contentDescription = "Foto terlampir",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.width(240.dp).aspectRatio(ratio).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
+    )
 }
 
 @Composable

@@ -943,7 +943,13 @@ aiRoutes.post("/ai/ask", async (c) => {
 
 // ---------- Pembuat gambar ----------
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
-const imageSchema = z.object({ prompt: z.string().trim().min(3).max(1000), conversation_id: z.string().uuid().nullish() });
+const imageSchema = z.object({
+  prompt: z.string().trim().min(3).max(1000),
+  conversation_id: z.string().uuid().nullish(),
+  /** Foto sumber untuk mode edit (base64 tanpa awalan data:). Bila ada, gambar diedit sesuai prompt, bukan dibuat dari nol. */
+  image_base64: z.string().max(8_000_000).nullish(),
+  image_mime: z.string().regex(/^image\/(jpeg|png|webp)$/).nullish()
+});
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -969,12 +975,15 @@ const GEMINI_IMAGE_DEFAULT_MODEL = "gemini-2.5-flash-image";
  * Buat gambar dengan Gemini (endpoint native generateContent). Dicoba maksimal 2 kali:
  * kali kedua dengan perintah yang lebih tegas bila model hanya membalas teks. null = gagal (pemanggil jatuh ke Workers AI).
  */
-async function geminiImage(env: Env, prompt: string): Promise<{ base64: string; mime: string } | null> {
+async function geminiImage(env: Env, prompt: string, source?: { base64: string; mime: string } | null): Promise<{ base64: string; mime: string } | null> {
   const key = env.GEMINI_API_KEY?.trim();
   if (!key) return null;
   const model = env.GEMINI_IMAGE_MODEL?.trim() || GEMINI_IMAGE_DEFAULT_MODEL;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const attempts = [prompt, `Generate an image (do not reply with text only) of: ${prompt}`];
+  const attempts = source
+    ? [`Edit the provided image according to this instruction, keep the same subject and composition unless told otherwise: ${prompt}`,
+       `Return an edited version of the provided image as an image (do not reply with text only). Instruction: ${prompt}`]
+    : [prompt, `Generate an image (do not reply with text only) of: ${prompt}`];
   for (const text of attempts) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 45_000);
@@ -983,7 +992,7 @@ async function geminiImage(env: Env, prompt: string): Promise<{ base64: string; 
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text }] }],
+          contents: [{ role: "user", parts: source ? [{ inlineData: { mimeType: source.mime, data: source.base64 } }, { text }] : [{ text }] }],
           generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
         }),
         signal: ctrl.signal
@@ -1042,7 +1051,14 @@ aiRoutes.post("/ai/image", async (c) => {
     }
   };
 
-  const gemini = await geminiImage(c.env, parsed.data.prompt);
+  const source = parsed.data.image_base64
+    ? { base64: parsed.data.image_base64.replace(/^data:[^,]*,/, ""), mime: parsed.data.image_mime ?? "image/jpeg" }
+    : null;
+  const gemini = await geminiImage(c.env, parsed.data.prompt, source);
+  // Mengedit foto hanya bisa lewat model Gemini gambar (Flux di Workers AI tidak menerima foto sumber).
+  if (source && !gemini) {
+    return c.json({ error: "edit_unavailable", message: "Edit gambar sedang tidak tersedia. Coba lagi sebentar atau ubah instruksinya." }, 503);
+  }
   if (gemini) return c.json({ image_base64: gemini.base64, mime: gemini.mime, ...(await persistImage(gemini.base64, gemini.mime)) });
 
   try {
@@ -1075,7 +1091,29 @@ const DEFAULT_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"; // "George" (suara bawaan Eleve
 const TTS_LANGS = new Set(["id", "en", "ja", "ko", "zh", "ar", "es", "fr", "de"]);
 const ttsSchema = z.object({
   text: z.string().trim().min(1).max(1200),
-  lang: z.string().trim().max(12).nullish()
+  lang: z.string().trim().max(12).nullish(),
+  /** Id pilihan suara dari GET /ai/voices ("default" = suara utama server). */
+  voice: z.string().trim().max(40).nullish()
+});
+
+/** Pilihan suara Leo di mode suara. "default" selalu suara utama server (ELEVENLABS_VOICE_ID atau George). */
+type VoiceOption = { id: string; label: string; note: string; voiceId: string };
+const EXTRA_VOICES: VoiceOption[] = [
+  { id: "rachel", label: "Rachel", note: "Wanita, tenang", voiceId: "21m00Tcm4TlvDq8ikWAM" },
+  { id: "adam", label: "Adam", note: "Pria, dalam", voiceId: "pNInz6obpgDQGcFmaJgB" },
+  { id: "antoni", label: "Antoni", note: "Pria, ramah", voiceId: "ErXwobaYiN019PkySvjV" },
+  { id: "josh", label: "Josh", note: "Pria, muda", voiceId: "TxGEqnHWrfWFTfGW9XjX" }
+];
+function voiceOptions(env: Env): VoiceOption[] {
+  const base = (env.ELEVENLABS_VOICE_ID ?? "").trim().replace(/[^A-Za-z0-9]/g, "") || DEFAULT_VOICE_ID;
+  return [
+    { id: "default", label: "Leo (bawaan)", note: "Suara utama LN AI", voiceId: base },
+    ...EXTRA_VOICES.filter((v) => v.voiceId !== base)
+  ];
+}
+
+aiRoutes.get("/ai/voices", (c) => {
+  return c.json({ voices: voiceOptions(c.env).map(({ id, label, note }) => ({ id, label, note })) });
 });
 
 aiRoutes.post("/ai/tts", async (c) => {
@@ -1093,7 +1131,8 @@ aiRoutes.post("/ai/tts", async (c) => {
     return c.json({ error: "rate_limited", message: `Batas suara LN AI tercapai. Coba lagi dalam ${Math.ceil(rl.retryAfterSec / 60)} menit.` }, 429);
   }
 
-  const voiceId = (c.env.ELEVENLABS_VOICE_ID ?? "").trim().replace(/[^A-Za-z0-9]/g, "") || DEFAULT_VOICE_ID;
+  const options = voiceOptions(c.env);
+  const voiceId = (options.find((v) => v.id === (parsed.data.voice ?? "default")) ?? options[0]).voiceId;
   const lang = (parsed.data.lang ?? "").toLowerCase().split(/[-_]/)[0];
   const modelId = ((c.env.ELEVENLABS_MODEL_ID ?? "").trim().replace(/[^A-Za-z0-9_]/g, "")) || DEFAULT_TTS_MODEL;
   const payload: Record<string, unknown> = {
@@ -1187,6 +1226,21 @@ aiRoutes.delete("/ai/conversations/:id", async (c) => {
     c.env.DB.prepare("DELETE FROM ln_ai_conversations WHERE id = ? AND user_id = ?").bind(conversationId, userId)
   ]);
   return c.json({ ok: true });
+});
+
+// Riwayat semua prompt pengguna (lintas percakapan), terbaru lebih dulu. Awalan teknis (🖼️, 📄, ↪, 🎨) dibersihkan.
+aiRoutes.get("/ai/prompts", async (c) => {
+  const { userId } = c.get("auth");
+  const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "200", 10) || 200, 1), 500);
+  const rows = await c.env.DB.prepare(
+    "SELECT id, conversation_id, content, created_at FROM ln_ai_messages WHERE user_id = ? AND role = 'user' ORDER BY created_at DESC LIMIT ?"
+  ).bind(userId, limit).all<{ id: string; conversation_id: string; content: string; created_at: number }>();
+  const prompts = (rows.results ?? []).map((r) => {
+    let text = String(r.content ?? "").replace(IMG_MARK_RE, "");
+    text = text.replace(/^↪[^\n]*\n/, "").replace(/^📄[^\n]*\n/, "").replace(/^(🖼️|🎨)\s*/u, "").trim();
+    return { id: r.id, conversation_id: r.conversation_id, text, created_at: r.created_at };
+  }).filter((r) => r.text.length > 0);
+  return c.json({ prompts });
 });
 
 // Edit pesan: hapus pesan di percakapan mulai titik waktu tertentu (pesan yang diedit + semua sesudahnya).

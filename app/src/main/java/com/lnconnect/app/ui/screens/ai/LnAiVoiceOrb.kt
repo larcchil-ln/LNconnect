@@ -33,14 +33,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -330,6 +335,24 @@ fun LnAiVoiceOrb(phase: VoicePhase, level: Float, modifier: Modifier = Modifier)
 }
 
 /** Tombol bulat bergaya kaca (atau berwarna penuh bila [solid] diisi). */
+/** Tombol ikon bulat kecil bergaya kaca untuk header layar suara. */
+@Composable
+private fun VoiceHeaderIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit
+) {
+    Box(
+        Modifier.size(42.dp).clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.12f))
+            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = description, tint = Color.White, modifier = Modifier.size(22.dp))
+    }
+}
+
 @Composable
 private fun VoiceRoundButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -366,7 +389,15 @@ private fun VoiceRoundButton(
 @Composable
 fun LnAiVoiceModeScreen(
     controller: LnAiVoiceMode,
-    languageLabel: String,
+    voices: List<com.lnconnect.app.data.api.AiVoiceDto>,
+    selectedVoice: String,
+    onSelectVoice: (String) -> Unit,
+    models: List<com.lnconnect.app.data.api.AiModelDto>,
+    selectedModel: String,
+    onSelectModel: (String) -> Unit,
+    languages: List<Pair<String, String>>,
+    selectedLang: String,
+    onSelectLang: (String) -> Unit,
     onClose: () -> Unit,
     /** True bila panggilan "Hei Leo" aktif: ditampilkan sebagai petunjuk saat mode suara dijeda. */
     wakeHint: Boolean = false
@@ -379,6 +410,8 @@ fun LnAiVoiceModeScreen(
         onDispose { view.keepScreenOn = false }
     }
     BackHandler(onBack = onClose)
+    var settingsOpen by remember { mutableStateOf(false) }
+    var creditOpen by remember { mutableStateOf(false) }
 
     val status = when (state.phase) {
         VoicePhase.Listening -> "Mendengarkan…"
@@ -419,16 +452,19 @@ fun LnAiVoiceModeScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Leo", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier.clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.10f))
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(50))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(languageLabel, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge)
+                // Ikon info: ketuk untuk melihat "Created by Leo".
+                Box {
+                    VoiceHeaderIconButton(Icons.Rounded.Info, "Tentang Leo") { creditOpen = true }
+                    DropdownMenu(expanded = creditOpen, onDismissRequest = { creditOpen = false }) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text("Created by Leo", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                            Text("Suara & asisten LN AI", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
+                Spacer(Modifier.weight(1f))
+                // Ikon pengaturan: model suara, model AI, dan bahasa.
+                VoiceHeaderIconButton(Icons.Rounded.Tune, "Pengaturan suara dan model AI") { settingsOpen = true }
             }
             Spacer(Modifier.weight(1f))
             Box(
@@ -441,10 +477,14 @@ fun LnAiVoiceModeScreen(
                 LnAiVoiceOrb(phase = state.phase, level = level, modifier = Modifier.fillMaxSize())
             }
             Spacer(Modifier.height(20.dp))
+            // Putih penuh + bayangan tipis supaya terbaca jelas di atas latar hijau terang maupun gelap.
             Text(
                 status,
-                color = if (state.phase == VoicePhase.Error) OrbRed else OrbMint,
-                style = MaterialTheme.typography.titleMedium,
+                color = if (state.phase == VoicePhase.Error) Color(0xFFFFE4E9) else Color.White,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 8f)
+                ),
+                fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(12.dp))
@@ -507,5 +547,14 @@ fun LnAiVoiceModeScreen(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    if (settingsOpen) {
+        LnAiVoiceSettingsSheet(
+            voices = voices, selectedVoice = selectedVoice, onSelectVoice = onSelectVoice,
+            models = models, selectedModel = selectedModel, onSelectModel = onSelectModel,
+            languages = languages, selectedLang = selectedLang, onSelectLang = onSelectLang,
+            onDismiss = { settingsOpen = false }
+        )
     }
 }

@@ -70,6 +70,8 @@ class LnAiVoiceMode(
     private val fallbackVoice: LnAiVoice,
     private val repository: AiRepository,
     private val languageTag: () -> String,
+    /** Id suara Leo yang dipilih ("default", id dari server, atau "device" = suara bawaan HP). */
+    private val voiceId: () -> String = { "default" },
     private val onSubmit: (String) -> Unit,
     private val onInterrupt: () -> Unit,
     /** Apakah pengguna boleh menyela AI dengan suara (tanpa mengetuk orb). */
@@ -107,6 +109,7 @@ class LnAiVoiceMode(
     private val caption = StringBuilder()
     private val fetchGate = Semaphore(2)
     private var ttsFailures = 0
+    private var lastVoiceSeen: String? = null
     private var elevenDown = false
 
     @Volatile private var lastVizSignalNs = 0L
@@ -463,11 +466,15 @@ class LnAiVoiceMode(
     }
 
     private suspend fun fetchAudio(text: String, lang: String): File? {
+        val voice = voiceId()
+        // Ganti suara = kesempatan baru: kegagalan ElevenLabs sebelumnya tidak lagi memblokir suara yang baru dipilih.
+        if (voice != lastVoiceSeen) { lastVoiceSeen = voice; ttsFailures = 0; elevenDown = false }
         if (elevenDown) return null
+        if (voice == "device") return null // pengguna memilih suara bawaan HP: langsung pakai TTS perangkat
         return fetchGate.withPermit {
             val dir = File(context.cacheDir, "ln_voice").apply { mkdirs() }
             val target = File(dir, "tts_${System.nanoTime()}.mp3")
-            val result = repository.synthesizeSpeech(text, lang, target)
+            val result = repository.synthesizeSpeech(text, lang, target, voice)
             val file = result.getOrNull()
             if (file != null) {
                 ttsFailures = 0
@@ -637,10 +644,11 @@ class LnAiVoiceMode(
     /** Siapkan suara sapaan & kalimat pengisi di cache (sekali per bahasa) agar bisa diputar seketika. */
     fun prefetchPhrases() {
         val lang = languageTag()
-        if (phrasesPrefetchedFor == lang || elevenDown) return
+        val prefetchKey = "${voiceId()}|$lang"
+        if (phrasesPrefetchedFor == prefetchKey || elevenDown || voiceId() == "device") return
         val phrases = LnAiVoicePhrases.acks(lang) + LnAiVoicePhrases.fillers(lang)
         if (phrases.isEmpty()) return
-        phrasesPrefetchedFor = lang
+        phrasesPrefetchedFor = prefetchKey
         scope.launch(Dispatchers.IO) {
             delay(1500) // beri jalan dulu untuk giliran pertama
             File(context.cacheDir, PHRASE_DIR).listFiles()?.forEach {
@@ -659,12 +667,15 @@ class LnAiVoiceMode(
 
     /** File suara untuk [text]: dari cache bila ada; bila tidak dan [fetch] true, dibuat lewat ElevenLabs. */
     private suspend fun phraseFile(text: String, lang: String, fetch: Boolean): File? {
-        val target = File(phraseDir(), "p_${lang}_${text.hashCode()}.mp3")
+        val voice = voiceId()
+        if (voice == "device") return null
+        // Nama file memuat id suara supaya ganti suara tidak memutar sapaan lama dengan suara sebelumnya.
+        val target = File(phraseDir(), "p_${voice.hashCode()}_${lang}_${text.hashCode()}.mp3")
         if (target.exists() && target.length() > 0L) return target
         if (!fetch || elevenDown) return null
         return fetchGate.withPermit {
             val part = File(target.parentFile, target.name + ".part")
-            val made = repository.synthesizeSpeech(text, lang, part).getOrNull() ?: return@withPermit null
+            val made = repository.synthesizeSpeech(text, lang, part, voice).getOrNull() ?: return@withPermit null
             if (made.renameTo(target)) target else { made.delete(); null }
         }
     }

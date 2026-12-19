@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.lnconnect.app.R
 import com.lnconnect.app.ui.components.AuroraBackground
+import com.lnconnect.app.ui.components.BrandCurveHeader
+import com.lnconnect.app.ui.components.LightStatusBarIcons
 import com.lnconnect.app.ui.components.LNConnectLogo
 import com.lnconnect.app.ui.theme.LNTheme
 
@@ -74,7 +76,10 @@ fun WelcomeScreen(
         }
     }
 
+    LightStatusBarIcons()
     AuroraBackground {
+        // Header hijau seperti di Beranda; logo tepat di garis lengkungnya.
+        BrandCurveHeader(edgeFraction = 0.25f, centerFraction = 0.34f)
         Column(
             modifier = Modifier
                 .fillMaxSize()

@@ -77,7 +77,13 @@ data class AiTruncateRequest(@SerialName("from_created_at") val fromCreatedAt: L
 
 /** Permintaan suara ElevenLabs lewat worker: satu kalimat per permintaan, balasan berupa audio MP3. */
 @Serializable
-data class AiTtsRequest(val text: String, val lang: String? = null)
+data class AiTtsRequest(val text: String, val lang: String? = null, val voice: String? = null)
+
+/** Pilihan suara Leo dari server. */
+@Serializable
+data class AiVoiceDto(val id: String, val label: String, val note: String = "")
+@Serializable
+data class AiVoicesResponse(val voices: List<AiVoiceDto> = emptyList())
 
 @Serializable
 data class AiModelDto(val id: String, val label: String, val note: String = "", val vision: Boolean = false)
@@ -85,7 +91,18 @@ data class AiModelDto(val id: String, val label: String, val note: String = "", 
 data class AiModelsResponse(val models: List<AiModelDto> = emptyList())
 
 @Serializable
-data class AiImageRequest(val prompt: String, @SerialName("conversation_id") val conversationId: String? = null)
+data class AiImageRequest(
+    val prompt: String,
+    @SerialName("conversation_id") val conversationId: String? = null,
+    /** Foto sumber (base64) untuk mode edit; null = buat gambar baru dari deskripsi. */
+    @SerialName("image_base64") val imageBase64: String? = null,
+    @SerialName("image_mime") val imageMime: String? = null
+)
+/** Satu prompt pengguna dari riwayat (lintas percakapan). */
+@Serializable
+data class AiPromptDto(val id: String, @SerialName("conversation_id") val conversationId: String, val text: String, @SerialName("created_at") val createdAt: Long)
+@Serializable
+data class AiPromptsResponse(val prompts: List<AiPromptDto> = emptyList())
 @Serializable
 data class AiImageResponse(
     @SerialName("image_base64") val imageBase64: String,
@@ -133,6 +150,10 @@ interface AiApi {
     suspend fun sendMessageStream(@Body request: AiChatRequest): Response<ResponseBody>
     @GET("api/ai/conversations")
     suspend fun getConversations(): Response<AiConversationsResponse>
+    @GET("api/ai/voices")
+    suspend fun getVoices(): Response<AiVoicesResponse>
+    @GET("api/ai/prompts")
+    suspend fun getPrompts(): Response<AiPromptsResponse>
     @DELETE("api/ai/conversations/{id}")
     suspend fun deleteConversation(@Path("id") conversationId: String): Response<Unit>
     @POST("api/ai/conversations/{id}/truncate")

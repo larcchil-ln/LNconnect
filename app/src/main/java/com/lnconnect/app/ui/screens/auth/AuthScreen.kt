@@ -102,7 +102,9 @@ import com.lnconnect.app.ui.components.AuroraBackground
 import com.lnconnect.app.ui.components.ButtonMorphState
 import com.lnconnect.app.ui.components.GlassCard
 import com.lnconnect.app.ui.components.GradientPillButton
+import com.lnconnect.app.ui.components.BrandCurveHeader
 import com.lnconnect.app.ui.components.LNConnectLogo
+import com.lnconnect.app.ui.components.LightStatusBarIcons
 import com.lnconnect.app.ui.components.LNTextField
 import com.lnconnect.app.ui.components.PasswordStrengthMeter
 import com.lnconnect.app.ui.components.PillSnackbarHost
@@ -169,10 +171,13 @@ fun AuthScreen(
         containerColor = Color.Transparent,
         snackbarHost = { PillSnackbarHost(snackbarHostState) }
     ) { innerPadding ->
+        LightStatusBarIcons()
         AuroraBackground(
             enableParticles = true,
             enableTiltSensor = true
         ) {
+            // Header hijau seperti di Beranda; tepi lengkungnya masuk ke balik kartu masuk/daftar.
+            BrandCurveHeader(edgeFraction = 0.41f, centerFraction = 0.54f)
             Column(
                 modifier = Modifier
                     .fillMaxSize()

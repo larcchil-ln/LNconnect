@@ -9,6 +9,8 @@ import com.lnconnect.app.data.api.AiModelDto
 import com.lnconnect.app.data.api.AiChatResponse
 import com.lnconnect.app.data.api.AiConversationDto
 import com.lnconnect.app.data.api.AiImageRequest
+import com.lnconnect.app.data.api.AiPromptDto
+import com.lnconnect.app.data.api.AiVoiceDto
 import com.lnconnect.app.data.api.AiImageResponse
 import com.lnconnect.app.data.api.AiMessageDto
 import com.lnconnect.app.data.api.AiProofreadRequest
@@ -143,9 +145,9 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
      * Minta suara ElevenLabs (lewat worker) untuk [text] dan simpan sebagai MP3 di [target].
      * Gagal (mis. 503 = API key belum dipasang, 429 = batas pemakaian) -> Result.failure; pemanggil boleh memakai suara bawaan HP.
      */
-    suspend fun synthesizeSpeech(text: String, lang: String?, target: File): Result<File> =
+    suspend fun synthesizeSpeech(text: String, lang: String?, target: File, voice: String? = null): Result<File> =
         try {
-            val response = aiApi.speak(AiTtsRequest(text, lang))
+            val response = aiApi.speak(AiTtsRequest(text, lang, voice?.takeIf { it != "default" }))
             val body = response.body()
             if (response.isSuccessful && body != null) {
                 withContext(Dispatchers.IO) {
@@ -179,9 +181,14 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
     suspend fun getModels(): List<AiModelDto> =
         try { aiApi.getModels().body()?.models.orEmpty() } catch (_: Exception) { emptyList() }
 
-    suspend fun generateImage(prompt: String, conversationId: String? = null): Result<AiImageResponse> =
+    suspend fun generateImage(
+        prompt: String,
+        conversationId: String? = null,
+        sourceBase64: String? = null,
+        sourceMime: String? = null
+    ): Result<AiImageResponse> =
         try {
-            val response = aiApi.generateImage(AiImageRequest(prompt, conversationId))
+            val response = aiApi.generateImage(AiImageRequest(prompt, conversationId, sourceBase64, sourceMime))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body)
             else {
@@ -201,6 +208,17 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
                 val message = Regex("\"message\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
                 Result.failure(ProofreadHttpException(response.code(), message ?: "Koreksi gagal (${response.code()})."))
             }
+        } catch (error: Exception) { Result.failure(error) }
+
+    /** Daftar suara Leo dari server; kosong bila server lama/offline (aplikasi memakai daftar bawaan). */
+    suspend fun getVoices(): List<AiVoiceDto> =
+        try { aiApi.getVoices().body()?.voices.orEmpty() } catch (_: Exception) { emptyList() }
+
+    suspend fun getPrompts(): Result<List<AiPromptDto>> =
+        try {
+            val response = aiApi.getPrompts()
+            if (response.isSuccessful) Result.success(response.body()?.prompts.orEmpty())
+            else Result.failure(IOException("Gagal memuat riwayat prompt (${response.code()})."))
         } catch (error: Exception) { Result.failure(error) }
 
     suspend fun getConversations(): Result<List<AiConversationDto>> =

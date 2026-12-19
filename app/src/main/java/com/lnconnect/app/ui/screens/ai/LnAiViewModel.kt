@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lnconnect.app.data.api.AiCardDto
 import com.lnconnect.app.data.api.AiModelDto
+import com.lnconnect.app.data.api.AiPromptDto
+import com.lnconnect.app.data.api.AiVoiceDto
 import com.lnconnect.app.data.api.AiConversationDto
 import com.lnconnect.app.data.api.AiMessageDto
 import com.lnconnect.app.data.api.AiReplyDto
@@ -100,6 +102,12 @@ data class LnAiMessage(
     /** Nama gambar di riwayat server; dipakai untuk mengunduh gambar saat percakapan dibuka kembali. */
     val imageKey: String? = null
 )
+/** Id suara khusus: pakai suara bawaan HP (tanpa ElevenLabs). */
+const val DEVICE_VOICE_ID = "device"
+val DeviceVoiceOption = AiVoiceDto(DEVICE_VOICE_ID, "Suara HP", "Suara bawaan perangkat, tanpa internet")
+/** Daftar cadangan bila server lama belum punya /api/ai/voices. */
+val DefaultAiVoices = listOf(AiVoiceDto("default", "Leo (bawaan)", "Suara utama LN AI"), DeviceVoiceOption)
+
 /** Daftar cadangan bila server lama belum punya /api/ai/models. */
 val DefaultAiModels = listOf(
     AiModelDto("auto", "Otomatis", "Server memilih yang tersedia", true),
@@ -132,6 +140,8 @@ data class LnAiUiState(
     /** Daftar riwayat percakapan untuk panel Riwayat. */
     val conversations: List<AiConversationDto> = emptyList(),
     val historyLoading: Boolean = false,
+    /** Semua prompt yang pernah dikirim (lintas percakapan), terbaru dulu; dipakai tab "Semua prompt" di Riwayat. */
+    val prompts: List<AiPromptDto> = emptyList(),
     /** PDF yang sedang dipelajari (mode belajar): nama file dan jumlah halaman. */
     val studyDocName: String? = null,
     val studyDocPages: Int = 0,
@@ -148,7 +158,10 @@ data class LnAiUiState(
     /** Id model AI yang dipilih pengguna ("auto" = server memilih). Tersimpan lintas sesi. */
     val selectedModel: String = "auto",
     /** Model yang bisa dipilih (dari server; daftar bawaan bila server belum mendukung). */
-    val models: List<AiModelDto> = DefaultAiModels
+    val models: List<AiModelDto> = DefaultAiModels,
+    /** Pilihan suara Leo dan yang sedang dipakai ("default" = suara utama server, "device" = suara HP). */
+    val voices: List<AiVoiceDto> = DefaultAiVoices,
+    val selectedVoice: String = "default"
 )
 
 @HiltViewModel
@@ -172,6 +185,7 @@ class LnAiViewModel @Inject constructor(
         fallbackVoice = voice,
         repository = repository,
         languageTag = { _uiState.value.voiceLang },
+        voiceId = { _uiState.value.selectedVoice },
         onSubmit = { text -> sendMessage(text, spoken = true) },
         onInterrupt = { if (_uiState.value.isSending) stopGenerating(silent = true) },
         bargeInEnabled = { _uiState.value.bargeInEnabled }
@@ -205,10 +219,12 @@ class LnAiViewModel @Inject constructor(
             it.copy(
                 wakeEnabled = prefs.getBoolean(KEY_WAKE_WORD, false),
                 bargeInEnabled = prefs.getBoolean(KEY_BARGE_IN, true),
-                selectedModel = prefs.getString(KEY_MODEL, "auto") ?: "auto"
+                selectedModel = prefs.getString(KEY_MODEL, "auto") ?: "auto",
+                selectedVoice = prefs.getString(KEY_VOICE, "default") ?: "default"
             )
         }
         loadModels()
+        loadVoices()
         prefs.getString(KEY_LAST_CONVERSATION, null)?.let { openConversation(it) }
     }
 
@@ -239,6 +255,25 @@ class LnAiViewModel @Inject constructor(
         }
     }
 
+    /** Ambil pilihan suara dari server (ditambah suara HP); bila suara tersimpan sudah tidak ada, kembali ke bawaan. */
+    private fun loadVoices() {
+        viewModelScope.launch {
+            val remote = repository.getVoices()
+            if (remote.isEmpty()) return@launch
+            val all = remote + DeviceVoiceOption
+            _uiState.update { st ->
+                val still = all.any { it.id == st.selectedVoice }
+                if (!still) prefs.edit().putString(KEY_VOICE, "default").apply()
+                st.copy(voices = all, selectedVoice = if (still) st.selectedVoice else "default")
+            }
+        }
+    }
+
+    fun selectVoice(id: String) {
+        prefs.edit().putString(KEY_VOICE, id).apply()
+        _uiState.update { it.copy(selectedVoice = id) }
+    }
+
     fun selectModel(id: String) {
         prefs.edit().putString(KEY_MODEL, id).apply()
         _uiState.update { it.copy(selectedModel = id) }
@@ -249,6 +284,8 @@ class LnAiViewModel @Inject constructor(
 
     fun sendMessage(rawMessage: String, imageUri: Uri? = null, spoken: Boolean = false) {
         val typed = rawMessage.trim()
+        // Foto + perintah mengubah gambar ("jadikan karikatur", "hapus latar") -> mode edit gambar, bukan tanya jawab.
+        if (imageUri != null && wantsImageEdit(typed)) { generateImage(typed, imageUri); return }
         val message = if (typed.isEmpty() && imageUri != null) "Jelaskan gambar ini." else typed
         val current = _uiState.value
         if (message.isEmpty() || current.isSending) return
@@ -308,7 +345,7 @@ class LnAiViewModel @Inject constructor(
             var received = false
             var streamError: Exception? = null
             try {
-                repository.streamMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken, model = _uiState.value.selectedModel.takeIf { it != "auto" && !spoken })
+                repository.streamMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken, model = _uiState.value.selectedModel.takeIf { it != "auto" })
                     .collect { event -> received = true; handleStreamEvent(event) }
             } catch (e: CancellationException) {
                 throw e
@@ -321,7 +358,7 @@ class LnAiViewModel @Inject constructor(
             if (canFallback) {
                 // Cadangan: server lama / koneksi streaming gagal sebelum ada data -> coba cara biasa sekali.
                 _uiState.update { it.copy(steps = listOf(LnAiStep("retry", "Koneksi lambat, mencoba lagi...", null, false))) }
-                repository.sendMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken, model = _uiState.value.selectedModel.takeIf { it != "auto" && !spoken })
+                repository.sendMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken, model = _uiState.value.selectedModel.takeIf { it != "auto" })
                     .also { ensureActive() }
                     .onSuccess { response -> finishAnswer(response.answer, response.conversationId, response.cards, response.createdAt) }
                     .onFailure { error -> failSending(error.message) }
@@ -505,6 +542,14 @@ class LnAiViewModel @Inject constructor(
         }
     }
 
+    /** Muat semua prompt yang pernah dikirim (untuk tab "Semua prompt" di Riwayat). */
+    fun loadPrompts() {
+        viewModelScope.launch {
+            repository.getPrompts()
+                .onSuccess { list -> _uiState.update { it.copy(prompts = list) } }
+        }
+    }
+
     fun deleteConversation(id: String) {
         viewModelScope.launch {
             repository.deleteConversation(id)
@@ -517,22 +562,42 @@ class LnAiViewModel @Inject constructor(
         }
     }
 
-    fun generateImage(rawPrompt: String) {
+    /** Buat gambar dari deskripsi, atau (bila [sourceUri] ada) EDIT foto tersebut sesuai prompt bebas dari pengguna. */
+    fun generateImage(rawPrompt: String, sourceUri: Uri? = null) {
         val prompt = rawPrompt.trim()
         val current = _uiState.value
         if (prompt.length < 3 || current.isSending) return
+        val editing = sourceUri != null
         // Gambar masuk riwayat percakapan yang sama (dibuat bila belum ada), jadi tidak hilang saat aplikasi ditutup.
         val conversationId = current.conversationId ?: UUID.randomUUID().toString()
         prefs.edit().putString(KEY_LAST_CONVERSATION, conversationId).apply()
         _uiState.value = current.copy(
-            messages = current.messages + LnAiMessage("user", prompt),
+            // Mode edit: pesan pengguna ditambahkan setelah foto siap (supaya tampil bersama fotonya).
+            messages = if (editing) current.messages else current.messages + LnAiMessage("user", prompt),
             conversationId = conversationId,
             isSending = true,
             isGeneratingImage = true,
-            error = null
+            error = null,
+            progress = if (editing) "Menyiapkan foto..." else null
         )
         sendJob = viewModelScope.launch {
-            val imageResult = repository.generateImage(prompt, conversationId)
+            var sourceBase64: String? = null
+            if (sourceUri != null) {
+                val prepared = runCatching {
+                    val media = mediaHelper.prepareCompressedImage(sourceUri, 1280, 85)
+                    val b64 = withContext(Dispatchers.IO) { Base64.encodeToString(media.file.readBytes(), Base64.NO_WRAP) }
+                    media.file.absolutePath to b64
+                }.getOrElse {
+                    ensureActive()
+                    _uiState.update { st -> st.copy(isSending = false, isGeneratingImage = false, progress = null, error = it.message ?: "Gambar tidak dapat dibaca.") }
+                    return@launch
+                }
+                sourceBase64 = prepared.second
+                _uiState.update { st ->
+                    st.copy(messages = st.messages + LnAiMessage("user", prompt, imagePath = prepared.first), progress = null)
+                }
+            }
+            val imageResult = repository.generateImage(prompt, conversationId, sourceBase64, sourceBase64?.let { "image/jpeg" })
                 .mapCatching { response ->
                     withContext(Dispatchers.IO) {
                         val bytes = Base64.decode(response.imageBase64, Base64.DEFAULT)
@@ -545,9 +610,10 @@ class LnAiViewModel @Inject constructor(
             imageResult
                 .onSuccess { path ->
                     _uiState.value = _uiState.value.copy(
-                        messages = _uiState.value.messages + LnAiMessage("assistant", "Ini gambarnya ✨", imagePath = path),
+                        messages = _uiState.value.messages + LnAiMessage("assistant", if (editing) "Ini hasil editnya ✨" else "Ini gambarnya ✨", imagePath = path),
                         isSending = false,
                         isGeneratingImage = false,
+                        progress = null,
                         error = null
                     )
                 }
@@ -555,7 +621,8 @@ class LnAiViewModel @Inject constructor(
                     _uiState.value = _uiState.value.copy(
                         isSending = false,
                         isGeneratingImage = false,
-                        error = error.message ?: "Tidak dapat membuat gambar."
+                        progress = null,
+                        error = error.message ?: if (editing) "Tidak dapat mengedit gambar." else "Tidak dapat membuat gambar."
                     )
                 }
         }
@@ -642,6 +709,18 @@ class LnAiViewModel @Inject constructor(
             val info = current.studyDocInfo
             proofreadText(fileName, full, if (info.isNotEmpty()) "$info, " else "", "📄 $fileName\n$userMessage")
         }
+    }
+
+    /** True bila teks yang menyertai foto meminta foto itu DIUBAH/DIGAMBAR ULANG (bukan ditanyakan isinya). */
+    private fun wantsImageEdit(message: String): Boolean {
+        val m = message.lowercase().trim()
+        if (m.length < 5) return false
+        if (Regex("\\?|\\b(jelaskan|jelasin|apa|siapa|berapa|kenapa|mengapa|bagaimana|gimana|baca|terjemahkan|ringkas|deskripsikan|describe|explain|what|who|why|how|translate|read|soal|rangkum)\\b").containsMatchIn(m)) return false
+        val strongVerb = Regex("^(tolong\\s+|please\\s+|coba\\s+)?(jadikan|ubah|ubahlah|edit|ganti|hapus|hilangkan|tambah|tambahkan|percantik|perindah|warnai|make|turn|change|remove|erase|add|convert|transform|retouch|cartoonize)\\b").containsMatchIn(m)
+        val makeVerb = Regex("^(tolong\\s+|please\\s+|coba\\s+)?(buat|buatkan|bikin|bikinkan|gambar|gambarkan)\\b").containsMatchIn(m)
+        val styleWord = Regex("\\b(karikatur|kartun|cartoon|anime|sketsa|sketch|lukisan|ilustrasi|pixel|poster|3d|chibi|manga|watercolor|cat air|pensil|komik|caricature)\\b").containsMatchIn(m)
+        val transformWord = Regex("\\b(menjadi|jadi|versi|gaya|style|seperti|into|as a)\\b").containsMatchIn(m)
+        return strongVerb || (makeVerb && (styleWord || (transformWord && Regex("\\b(gambar|foto|image|picture|photo)\\b").containsMatchIn(m))))
     }
 
     private fun wantsProofread(message: String): Boolean {
@@ -846,7 +925,12 @@ class LnAiViewModel @Inject constructor(
         voice.stop()
         prefs.edit().remove(KEY_LAST_CONVERSATION).apply()
         studyText = null
-        _uiState.update { LnAiUiState(voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, wakeEnabled = it.wakeEnabled, bargeInEnabled = it.bargeInEnabled, conversations = it.conversations) }
+        _uiState.update {
+            LnAiUiState(
+                voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, wakeEnabled = it.wakeEnabled, bargeInEnabled = it.bargeInEnabled,
+                conversations = it.conversations, prompts = it.prompts, selectedModel = it.selectedModel, models = it.models
+            )
+        }
     }
     fun clearError() { _uiState.value = _uiState.value.copy(error = null) }
     fun clearNotice() { _uiState.value = _uiState.value.copy(notice = null) }
@@ -856,6 +940,7 @@ class LnAiViewModel @Inject constructor(
         const val KEY_WAKE_WORD = "wake_word_enabled"
         const val KEY_BARGE_IN = "voice_barge_in_enabled"
         const val KEY_MODEL = "selected_model"
+        const val KEY_VOICE = "selected_voice"
         /** Jumlah bagian dokumen yang dikoreksi bersamaan. */
         const val PROOFREAD_PARALLEL = 3
     }
