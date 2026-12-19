@@ -47,7 +47,8 @@ const SEARCH_RE = new RegExp(
     [
       "terbaru", "terkini", "hari ini", "sekarang", "saat ini", "latest", "current", "today", "update",
       "harga", "kurs", "ihsg", "saham", "emas", "bitcoin", "btc", "ethereum", "eth", "crypto", "kripto", "dolar", "usd",
-      "skor", "klasemen", "hasil pertandingan", "jadwal", "trending", "viral", "presiden saat ini", "gubernur saat ini"
+      "skor", "klasemen", "hasil pertandingan", "jadwal", "trending", "viral", "presiden saat ini", "gubernur saat ini",
+      "film", "bioskop", "tayang", "box office", "serial", "netflix", "series"
     ].join("|") +
     ")\\b",
   "i"

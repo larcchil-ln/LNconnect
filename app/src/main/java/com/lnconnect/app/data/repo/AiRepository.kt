@@ -3,7 +3,9 @@ package com.lnconnect.app.data.repo
 import com.lnconnect.app.data.api.AiApi
 import com.lnconnect.app.data.api.AiAskRequest
 import com.lnconnect.app.data.api.AiAskResponse
+import com.lnconnect.app.data.api.AiAppendRequest
 import com.lnconnect.app.data.api.AiChatRequest
+import com.lnconnect.app.data.api.AiModelDto
 import com.lnconnect.app.data.api.AiChatResponse
 import com.lnconnect.app.data.api.AiConversationDto
 import com.lnconnect.app.data.api.AiImageRequest
@@ -59,10 +61,11 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
         docName: String? = null,
         docContext: String? = null,
         replyTo: AiReplyDto? = null,
-        voice: Boolean = false
+        voice: Boolean = false,
+        model: String? = null
     ): Result<AiChatResponse> =
         try {
-            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo, voice.takeIf { it }))
+            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo, voice.takeIf { it }, model))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body)
             else {
@@ -85,9 +88,10 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
         docName: String? = null,
         docContext: String? = null,
         replyTo: AiReplyDto? = null,
-        voice: Boolean = false
+        voice: Boolean = false,
+        model: String? = null
     ): Flow<AiStreamEvent> = flow {
-        val response = aiApi.sendMessageStream(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo, voice.takeIf { it }))
+        val response = aiApi.sendMessageStream(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext, replyTo, voice.takeIf { it }, model))
         if (!response.isSuccessful) {
             val raw = runCatching { response.errorBody()?.string() }.getOrNull().orEmpty()
             val detail = Regex("\"message\"\\s*:\\s*\"([^\"]*)\"").find(raw)?.groupValues?.get(1)
@@ -171,9 +175,13 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
             }
         } catch (error: Exception) { Result.failure(error) }
 
-    suspend fun generateImage(prompt: String): Result<AiImageResponse> =
+    /** Daftar model yang disediakan server; kosong bila server lama/offline (aplikasi memakai daftar bawaan). */
+    suspend fun getModels(): List<AiModelDto> =
+        try { aiApi.getModels().body()?.models.orEmpty() } catch (_: Exception) { emptyList() }
+
+    suspend fun generateImage(prompt: String, conversationId: String? = null): Result<AiImageResponse> =
         try {
-            val response = aiApi.generateImage(AiImageRequest(prompt))
+            val response = aiApi.generateImage(AiImageRequest(prompt, conversationId))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body)
             else {
@@ -216,6 +224,28 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
             if (response.isSuccessful) Result.success(Unit)
             else Result.failure(IOException("Gagal mengedit pesan (${response.code()})."))
         } catch (error: Exception) { Result.failure(error) }
+
+    /** Unduh gambar riwayat ke [target] (dilewati bila file sudah ada). */
+    suspend fun downloadImage(name: String, target: File): Result<File> =
+        try {
+            if (target.exists() && target.length() > 0L) Result.success(target)
+            else {
+                val response = aiApi.getImage(name)
+                val body = response.body()
+                if (!response.isSuccessful || body == null) Result.failure(IOException("Gambar riwayat tidak tersedia (${response.code()})."))
+                else withContext(Dispatchers.IO) {
+                    target.parentFile?.mkdirs()
+                    val part = File(target.parentFile, target.name + ".part")
+                    body.use { b -> part.outputStream().use { out -> b.byteStream().copyTo(out) } }
+                    if (part.renameTo(target)) Result.success(target) else { part.delete(); Result.failure(IOException("Gagal menyimpan gambar.")) }
+                }
+            }
+        } catch (error: Exception) { Result.failure(error) }
+
+    /** Simpan satu giliran buatan aplikasi ke riwayat server. Gagal = diam-diam (hanya riwayat yang terlewat). */
+    suspend fun appendTurn(conversationId: String, userText: String, assistantText: String): Boolean =
+        try { aiApi.appendTurn(conversationId, AiAppendRequest(userText.take(8000), assistantText.take(60000))).isSuccessful }
+        catch (_: Exception) { false }
 
     suspend fun getMessages(conversationId: String): Result<List<AiMessageDto>> =
         try {

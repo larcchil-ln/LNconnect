@@ -30,11 +30,14 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -201,6 +204,7 @@ fun LnAiScreen(
         }
     }
     var attachMenuOpen by remember { mutableStateOf(false) }
+    var modelMenuOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<AiConversationDto?>(null) }
     // Edit pesan terkirim: indeks pesan yang diedit dan teks di kolom edit.
@@ -238,21 +242,21 @@ fun LnAiScreen(
         else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    // ---- Panggilan "Nana": mendengar hanya saat layar ini terlihat, tidak sedang di mode suara aktif, dan AI tidak sedang bicara.
+    // ---- Panggilan "Leo": mendengar hanya saat layar ini terlihat, tidak sedang di mode suara aktif, dan AI tidak sedang bicara.
     val voicePaused by viewModel.voicePaused.collectAsStateWithLifecycle()
     var screenResumed by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         screenResumed = true
         onPauseOrDispose { screenResumed = false }
     }
-    val shouldListenForNana = state.wakeEnabled && screenResumed && (!voiceOpen || voicePaused) && state.speakingIndex < 0
-    LaunchedEffect(shouldListenForNana) {
-        if (shouldListenForNana) viewModel.startWakeWord() else viewModel.stopWakeWord()
+    val shouldListenForLeo = state.wakeEnabled && screenResumed && (!voiceOpen || voicePaused) && state.speakingIndex < 0
+    LaunchedEffect(shouldListenForLeo) {
+        if (shouldListenForLeo) viewModel.startWakeWord() else viewModel.stopWakeWord()
     }
     DisposableEffect(Unit) { onDispose { viewModel.stopWakeWord() } }
     val wakePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.setWakeWordEnabled(true)
-        else Toast.makeText(context, "Izin mikrofon diperlukan untuk memanggil Nana.", Toast.LENGTH_LONG).show()
+        else Toast.makeText(context, "Izin mikrofon diperlukan untuk memanggil Leo.", Toast.LENGTH_LONG).show()
     }
     fun toggleWakeWord() {
         when {
@@ -355,11 +359,11 @@ fun LnAiScreen(
                             onClick = { viewModel.toggleAutoSpeak() }
                         )
                         DropdownMenuItem(
-                            text = { Text(if (state.wakeEnabled) "✓ Panggil dengan \"Hei Nana\"" else "Panggil dengan \"Hei Nana\"") },
+                            text = { Text(if (state.wakeEnabled) "✓ Panggil dengan \"Hei Leo\"" else "Panggil dengan \"Hei Leo\"") },
                             onClick = { menuOpen = false; toggleWakeWord() }
                         )
                         DropdownMenuItem(
-                            text = { Text(if (state.bargeInEnabled) "✓ Sela Nana dengan suara" else "Sela Nana dengan suara") },
+                            text = { Text(if (state.bargeInEnabled) "✓ Sela Leo dengan suara" else "Sela Leo dengan suara") },
                             onClick = { menuOpen = false; viewModel.toggleBargeIn() }
                         )
                         DropdownMenuItem(
@@ -475,7 +479,7 @@ fun LnAiScreen(
                 itemsIndexed(state.messages) { index, message ->
                     val isUser = message.role == "user"
                     // Animasi interaktif (WebView) memakai geser horizontal sendiri; balas lewat tombol saja untuk pesan itu.
-                    SwipeToReply(enabled = !message.content.contains("ln-widget"), onReply = { viewModel.setReplyTarget(index) }) {
+                    SwipeToReply(enabled = !message.content.contains("ln-widget") && !message.content.contains("ln-card"), onReply = { viewModel.setReplyTarget(index) }) {
                     if (isUser) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             Column(Modifier.fillMaxWidth(0.88f), horizontalAlignment = Alignment.End) {
@@ -783,6 +787,49 @@ fun LnAiScreen(
                                     color = if (imageMode) Color.White else colors.textSecondary,
                                     style = MaterialTheme.typography.labelLarge
                                 )
+                            }
+                            // Pemilih model AI, tepat di sebelah "Buat gambar". Berlaku untuk jawaban chat.
+                            Box(Modifier.padding(start = 8.dp)) {
+                                val currentModel = state.models.firstOrNull { it.id == state.selectedModel } ?: state.models.first()
+                                Row(
+                                    Modifier.clip(RoundedCornerShape(50))
+                                        .border(1.dp, colors.outline, RoundedCornerShape(50))
+                                        .clickable(enabled = !state.isSending) { modelMenuOpen = true }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        .alpha(if (imageMode) 0.5f else 1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Memory, contentDescription = "Pilih model AI", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        " ${currentModel.label}",
+                                        color = colors.textSecondary,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 96.dp)
+                                    )
+                                    Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                }
+                                DropdownMenu(expanded = modelMenuOpen, onDismissRequest = { modelMenuOpen = false }) {
+                                    state.models.forEach { model ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(model.label, style = MaterialTheme.typography.bodyLarge)
+                                                    if (model.note.isNotBlank()) {
+                                                        Text(model.note, color = colors.textSecondary, style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            },
+                                            trailingIcon = {
+                                                if (model.id == state.selectedModel) {
+                                                    Icon(Icons.Rounded.Check, contentDescription = "Dipilih", tint = colors.primaryStart)
+                                                }
+                                            },
+                                            onClick = { viewModel.selectModel(model.id); modelMenuOpen = false }
+                                        )
+                                    }
+                                }
                             }
                             Spacer(Modifier.weight(1f))
                             val canSendNow = prompt.isNotBlank() || pendingImage != null

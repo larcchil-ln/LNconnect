@@ -42,7 +42,7 @@ import kotlin.coroutines.resume
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Fase percakapan suara dengan Nana. */
+/** Fase percakapan suara dengan Leo. */
 enum class VoicePhase { Idle, Listening, Thinking, Speaking, Paused, Error }
 
 data class VoiceModeState(
@@ -146,7 +146,7 @@ class LnAiVoiceMode(
     }
 
     /**
-     * Dipanggil saat kata panggil "Nana" terdengar. Membuka mode suara bila tertutup, atau melanjutkan
+     * Dipanggil saat kata panggil "Leo" terdengar. Membuka mode suara bila tertutup, atau melanjutkan
      * mode suara yang sedang dijeda. Sisa perintah ([text]) langsung dikirim bila ada.
      */
     fun onWake(text: String) {
@@ -589,7 +589,7 @@ class LnAiVoiceMode(
 
     // ================= Respons cepat (sapaan & kalimat pengisi) =================
 
-    /** Dipanggil saat dipanggil "Hei Nana" tanpa perintah: langsung membalas pendek ("Iya?") lalu mendengar. */
+    /** Dipanggil saat dipanggil "Hei Leo" tanpa perintah: langsung membalas pendek ("Iya?") lalu mendengar. */
     private fun acknowledge() {
         val lang = languageTag()
         val phrase = LnAiVoicePhrases.pick(LnAiVoicePhrases.acks(lang), lastAck)
@@ -614,7 +614,7 @@ class LnAiVoiceMode(
     }
 
     /**
-     * Bila jawaban belum mulai datang setelah sekitar satu detik, ucapkan kalimat pengisi singkat
+     * Bila jawaban belum mulai datang setelah sekitar 0,7 detik, ucapkan kalimat pengisi singkat
      * ("Hmm, bentar ya.") supaya tidak terasa diam. Hanya dipakai bila suaranya sudah ada di cache,
      * karena mengunduhnya sekarang tidak akan lebih cepat dari jawabannya.
      */
@@ -764,9 +764,9 @@ class LnAiVoiceMode(
     private companion object {
         const val PHRASE_DIR = "ln_voice_ack"
         const val PHRASE_TTL_MS = 6L * 60 * 60 * 1000
-        const val FILLER_DELAY_MS = 2500L
+        const val FILLER_DELAY_MS = 700L
         val TOKEN = Regex("[\\p{L}\\p{N}]+")
         /** Kata yang langsung dianggap menyela, bahkan bila hanya satu kata. */
-        val STOP_WORDS = setOf("stop", "berhenti", "tunggu", "bentar", "sebentar", "cukup", "diam", "nana", "wait", "hold")
+        val STOP_WORDS = setOf("stop", "berhenti", "tunggu", "bentar", "sebentar", "cukup", "diam", "leo", "wait", "hold")
     }
 }

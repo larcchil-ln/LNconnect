@@ -46,7 +46,7 @@ npx wrangler secret put JWT_SECRET
 - Fase 6 (FCM Push): `npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON`
 - LN AI data real-time berita/info umum (Tavily): `npx wrangler secret put TAVILY_API_KEY` (opsional; cuaca via Open-Meteo tidak butuh key)
 - LN AI memakai Gemini (Google AI Studio) lebih dulu, Workers AI jadi cadangan: `npx wrangler secret put GEMINI_API_KEY`. Opsional pilih model: tambah variabel `GEMINI_MODEL` (Settings → Variables) berisi ID model dari Google AI Studio. Tanpa key, LN AI tetap jalan memakai Workers AI.
-- LN AI mode suara Nana (ElevenLabs): `npx wrangler secret put ELEVENLABS_API_KEY`. Opsional ganti suara: tambah variabel `ELEVENLABS_VOICE_ID` (Settings → Variables) berisi voice ID dari ElevenLabs. Tanpa key, mode suara tetap jalan memakai suara bawaan HP.
+- LN AI mode suara Leo (ElevenLabs): `npx wrangler secret put ELEVENLABS_API_KEY`. Opsional ganti suara: tambah variabel `ELEVENLABS_VOICE_ID` (Settings → Variables) berisi voice ID dari ElevenLabs. Tanpa key, mode suara tetap jalan memakai suara bawaan HP.
 
 ## Langkah 6 — Deploy Worker
 ```bash

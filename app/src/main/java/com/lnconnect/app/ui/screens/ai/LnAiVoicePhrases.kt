@@ -1,22 +1,23 @@
 package com.lnconnect.app.ui.screens.ai
 
 /**
- * Kalimat pendek yang diucapkan Nana agar terasa responsif seperti manusia:
- * [acks] saat dipanggil ("Hei Nana"), [fillers] saat jawaban belum siap.
+ * Kalimat pendek yang diucapkan Leo agar terasa responsif seperti manusia:
+ * [acks] saat dipanggil ("Hei Leo"), [fillers] saat jawaban belum siap.
  * Hanya tersedia untuk bahasa yang daftarnya ada di sini; bahasa lain tidak memakai kalimat pengisi.
  */
 object LnAiVoicePhrases {
     private fun base(languageTag: String) = languageTag.substringBefore('-').lowercase()
 
     fun acks(languageTag: String): List<String> = when (base(languageTag)) {
-        "id" -> listOf("Iya?", "Ya, kenapa?", "Hm, iya?", "Iya, aku dengerin.", "Ya?")
+        "id" -> listOf("Iya?", "Hm, iya?", "Ya, kenapa?", "Iya, aku dengerin.", "Hm? Iya?", "Ooh, iya?")
         "en" -> listOf("Yeah?", "Yes?", "I'm listening.", "Mm-hm?")
         else -> emptyList()
     }
 
     fun fillers(languageTag: String): List<String> = when (base(languageTag)) {
-        "id" -> listOf("Hmm.", "Bentar ya.", "Coba aku cek dulu.")
-        "en" -> listOf("Hmm, one sec.", "Okay, let me think.", "Let me check that.")
+        // Pendek & seperti orang berpikir; sengaja bukan "tunggu sebentar ya" supaya tidak terasa seperti call center.
+        "id" -> listOf("Emm...", "Ehmm...", "Hmm, oke...", "Ooh, hmm...", "Emm, iya...", "Hmmm...", "Oh, emm...")
+        "en" -> listOf("Umm...", "Hmm...", "Oh, hmm...", "Ahh, okay...", "Let's see...")
         else -> emptyList()
     }
 

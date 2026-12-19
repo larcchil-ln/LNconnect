@@ -346,6 +346,22 @@ userRoutes.delete("/me", async (c) => {
     .bind(userId, userId)
     .run();
 
+  // Riwayat LN AI: gambar di R2 (awalan ai/<userId>/) dan baris percakapan (tabel ini tidak punya FK ke users).
+  try {
+    let cursor: string | undefined;
+    do {
+      const page = await c.env.MEDIA_BUCKET.list({ prefix: `ai/${userId}/`, cursor });
+      await Promise.all(page.objects.map((o) => c.env.MEDIA_BUCKET.delete(o.key).catch(() => undefined)));
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM ln_ai_messages WHERE user_id = ?").bind(userId),
+      c.env.DB.prepare("DELETE FROM ln_ai_conversations WHERE user_id = ?").bind(userId)
+    ]);
+  } catch (error) {
+    console.error("Bersihkan riwayat LN AI gagal:", error instanceof Error ? error.message : "unknown");
+  }
+
   await c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId).run();
 
   return c.json({ ok: true });

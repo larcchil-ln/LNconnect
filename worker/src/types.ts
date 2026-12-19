@@ -9,7 +9,7 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   /** API key Tavily (opsional) untuk data real-time berita/info umum di LN AI. */
   TAVILY_API_KEY?: string;
-  /** API key ElevenLabs (secret) untuk suara LN AI mode Nana. */
+  /** API key ElevenLabs (secret) untuk suara LN AI mode Leo. */
   ELEVENLABS_API_KEY?: string;
   /** ID suara ElevenLabs (opsional). Kosong = suara bawaan di ai.ts. */
   ELEVENLABS_VOICE_ID?: string;

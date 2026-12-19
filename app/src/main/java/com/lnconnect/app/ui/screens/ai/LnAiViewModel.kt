@@ -7,6 +7,7 @@ import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lnconnect.app.data.api.AiCardDto
+import com.lnconnect.app.data.api.AiModelDto
 import com.lnconnect.app.data.api.AiConversationDto
 import com.lnconnect.app.data.api.AiMessageDto
 import com.lnconnect.app.data.api.AiReplyDto
@@ -49,13 +50,24 @@ data class LnAiStep(val id: String, val label: String, val detail: String? = nul
 /** Pesan yang dibalas: [role] "user" atau "assistant", [text] potongan isi pesan. */
 data class LnAiQuote(val role: String, val text: String)
 
-private val streamWidgetFence = Regex("```ln-widget[\\s\\S]*?(```|\\z)", RegexOption.IGNORE_CASE)
+private val streamWidgetFence = Regex("```ln-(widget|card)[\\s\\S]*?(```|\\z)", RegexOption.IGNORE_CASE)
 
-/** Teks yang aman ditampilkan saat jawaban masih mengalir: kode animasi diganti penanda agar tidak muncul mentah. */
+/** Teks yang aman ditampilkan saat jawaban masih mengalir: kode animasi/kartu diganti penanda agar tidak muncul mentah. */
 fun lnAiStreamingDisplay(text: String): String =
-    text.replace(streamWidgetFence, "\n\n🎬 _Menyiapkan animasi interaktif..._\n\n").trim()
+    text.replace(streamWidgetFence) { m ->
+        if (m.groupValues[1].equals("card", ignoreCase = true)) "\n\n🃏 _Menyiapkan kartu..._\n\n"
+        else "\n\n🎬 _Menyiapkan animasi interaktif..._\n\n"
+    }.trim()
+
+private val imageMarker = Regex("""\n?\[\[ln-img:([A-Za-z0-9._-]{8,80})\]\]\s*$""")
 
 private fun AiMessageDto.toUiMessage(): LnAiMessage {
+    // Penanda gambar di akhir isi pesan: dilepas dari teks, kuncinya dipakai untuk mengunduh gambarnya.
+    val key = imageMarker.find(content)?.groupValues?.get(1)
+    if (key != null) {
+        val text = content.replace(imageMarker, "").let { if (role == "user") it.replace("🖼️ ", "").replace("🎨 ", "") else it }
+        return copy(content = text).toUiMessage().copy(imageKey = key)
+    }
     if (role == "user" && content.startsWith("↪ ")) {
         val nl = content.indexOf('\n')
         if (nl > 0) {
@@ -84,8 +96,19 @@ data class LnAiMessage(
     /** Kartu visual cuaca/berita dari data real-time (hanya untuk balasan baru, tidak disimpan di riwayat). */
     val cards: List<AiCardDto> = emptyList(),
     /** Waktu simpan di server (created_at); dipakai sebagai titik potong saat pesan diedit. Null = belum/tidak tersimpan. */
-    val serverTime: Long? = null
+    val serverTime: Long? = null,
+    /** Nama gambar di riwayat server; dipakai untuk mengunduh gambar saat percakapan dibuka kembali. */
+    val imageKey: String? = null
 )
+/** Daftar cadangan bila server lama belum punya /api/ai/models. */
+val DefaultAiModels = listOf(
+    AiModelDto("auto", "Otomatis", "Server memilih yang tersedia", true),
+    AiModelDto("gemini-flash", "Gemini Flash", "Cepat, paham gambar", true),
+    AiModelDto("gemini-pro", "Gemini Pro", "Paling pintar, lebih lambat", true),
+    AiModelDto("gpt-oss-120b", "GPT-OSS 120B", "Groq, sangat cepat", false),
+    AiModelDto("glm-flash", "GLM 4.7 Flash", "Workers AI", false)
+)
+
 data class LnAiUiState(
     val messages: List<LnAiMessage> = emptyList(),
     val isSending: Boolean = false,
@@ -98,7 +121,7 @@ data class LnAiUiState(
     val voiceLang: String = "id-ID",
     /** Jika aktif, balasan AI otomatis dibacakan. */
     val autoSpeak: Boolean = false,
-    /** Jika aktif, mengucapkan "Nana" membuka mode suara selama layar LN AI terbuka. */
+    /** Jika aktif, mengucapkan "Leo" membuka mode suara selama layar LN AI terbuka. */
     val wakeEnabled: Boolean = false,
     /** Jika aktif, pengguna bisa menyela AI yang sedang bicara cukup dengan berbicara (tanpa mengetuk orb). */
     val bargeInEnabled: Boolean = true,
@@ -121,7 +144,11 @@ data class LnAiUiState(
     /** Kartu cuaca/berita yang sudah tiba sebelum jawaban selesai. */
     val streamingCards: List<AiCardDto> = emptyList(),
     /** Pesan yang akan dibalas pada pengiriman berikutnya. */
-    val replyTarget: LnAiQuote? = null
+    val replyTarget: LnAiQuote? = null,
+    /** Id model AI yang dipilih pengguna ("auto" = server memilih). Tersimpan lintas sesi. */
+    val selectedModel: String = "auto",
+    /** Model yang bisa dipilih (dari server; daftar bawaan bila server belum mendukung). */
+    val models: List<AiModelDto> = DefaultAiModels
 )
 
 @HiltViewModel
@@ -139,7 +166,7 @@ class LnAiViewModel @Inject constructor(
     private val prefs = context.getSharedPreferences("ln_ai", Context.MODE_PRIVATE)
     private var sendJob: Job? = null
 
-    /** Mode suara Nana (mendengar -> LN AI -> dibacakan ElevenLabs -> mendengar lagi). */
+    /** Mode suara Leo (mendengar -> LN AI -> dibacakan ElevenLabs -> mendengar lagi). */
     val voiceMode = LnAiVoiceMode(
         context = context,
         fallbackVoice = voice,
@@ -150,13 +177,13 @@ class LnAiViewModel @Inject constructor(
         bargeInEnabled = { _uiState.value.bargeInEnabled }
     )
 
-    /** True saat mode suara terbuka tetapi dijeda (mis. lama tidak ada yang bicara): "Nana" bisa membangunkannya. */
+    /** True saat mode suara terbuka tetapi dijeda (mis. lama tidak ada yang bicara): "Leo" bisa membangunkannya. */
     val voicePaused: StateFlow<Boolean> = voiceMode.state
         .map { it.active && it.phase == VoicePhase.Paused }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    /** Pendengar kata panggil "Nana" (aktif hanya saat layar LN AI terbuka dan diizinkan pengguna). */
+    /** Pendengar kata panggil "Leo" (aktif hanya saat layar LN AI terbuka dan diizinkan pengguna). */
     private val wakeWord = LnAiWakeWord(
         context = context,
         languageTag = { _uiState.value.voiceLang },
@@ -177,9 +204,11 @@ class LnAiViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 wakeEnabled = prefs.getBoolean(KEY_WAKE_WORD, false),
-                bargeInEnabled = prefs.getBoolean(KEY_BARGE_IN, true)
+                bargeInEnabled = prefs.getBoolean(KEY_BARGE_IN, true),
+                selectedModel = prefs.getString(KEY_MODEL, "auto") ?: "auto"
             )
         }
+        loadModels()
         prefs.getString(KEY_LAST_CONVERSATION, null)?.let { openConversation(it) }
     }
 
@@ -195,6 +224,24 @@ class LnAiViewModel @Inject constructor(
         user?.displayName?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.isNotBlank() }
             ?: user?.username?.takeIf { it.isNotBlank() }
             ?: "Teman"
+    }
+
+    /** Ambil daftar model dari server; bila model tersimpan sudah tidak tersedia, kembali ke Otomatis. */
+    private fun loadModels() {
+        viewModelScope.launch {
+            val remote = repository.getModels()
+            if (remote.isEmpty()) return@launch
+            _uiState.update { st ->
+                val still = remote.any { it.id == st.selectedModel }
+                if (!still) prefs.edit().putString(KEY_MODEL, "auto").apply()
+                st.copy(models = remote, selectedModel = if (still) st.selectedModel else "auto")
+            }
+        }
+    }
+
+    fun selectModel(id: String) {
+        prefs.edit().putString(KEY_MODEL, id).apply()
+        _uiState.update { it.copy(selectedModel = id) }
     }
 
     /** Daftar chat untuk pilihan tujuan tombol "Kirim ke chat". */
@@ -261,7 +308,7 @@ class LnAiViewModel @Inject constructor(
             var received = false
             var streamError: Exception? = null
             try {
-                repository.streamMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken)
+                repository.streamMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken, model = _uiState.value.selectedModel.takeIf { it != "auto" && !spoken })
                     .collect { event -> received = true; handleStreamEvent(event) }
             } catch (e: CancellationException) {
                 throw e
@@ -274,7 +321,7 @@ class LnAiViewModel @Inject constructor(
             if (canFallback) {
                 // Cadangan: server lama / koneksi streaming gagal sebelum ada data -> coba cara biasa sekali.
                 _uiState.update { it.copy(steps = listOf(LnAiStep("retry", "Koneksi lambat, mencoba lagi...", null, false))) }
-                repository.sendMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken)
+                repository.sendMessage(message, conversationId, imageBase64, imageMime, docNameSent, docContext, replyDto, voice = spoken, model = _uiState.value.selectedModel.takeIf { it != "auto" && !spoken })
                     .also { ensureActive() }
                     .onSuccess { response -> finishAnswer(response.answer, response.conversationId, response.cards, response.createdAt) }
                     .onFailure { error -> failSending(error.message) }
@@ -426,8 +473,26 @@ class LnAiViewModel @Inject constructor(
                             messages = list.map { it.toUiMessage() }
                         )
                     }
+                    hydrateImages(id)
                 }
                 .onFailure { _uiState.update { st -> st.copy(isRestoring = false) } }
+        }
+    }
+
+    /** Unduh gambar riwayat satu per satu (tersimpan di cache HP, jadi buka berikutnya instan) lalu tampilkan di pesannya. */
+    private fun hydrateImages(conversationId: String) {
+        val pending = _uiState.value.messages.filter { it.imageKey != null && it.imagePath == null }
+        if (pending.isEmpty()) return
+        viewModelScope.launch {
+            val dir = File(context.cacheDir, "ai_images")
+            for (msg in pending) {
+                val key = msg.imageKey ?: continue
+                val file = repository.downloadImage(key, File(dir, key)).getOrNull() ?: continue
+                _uiState.update { st ->
+                    if (st.conversationId != conversationId) st
+                    else st.copy(messages = st.messages.map { if (it.imageKey == key && it.imagePath == null) it.copy(imagePath = file.absolutePath) else it })
+                }
+            }
         }
     }
 
@@ -456,19 +521,24 @@ class LnAiViewModel @Inject constructor(
         val prompt = rawPrompt.trim()
         val current = _uiState.value
         if (prompt.length < 3 || current.isSending) return
+        // Gambar masuk riwayat percakapan yang sama (dibuat bila belum ada), jadi tidak hilang saat aplikasi ditutup.
+        val conversationId = current.conversationId ?: UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_LAST_CONVERSATION, conversationId).apply()
         _uiState.value = current.copy(
             messages = current.messages + LnAiMessage("user", prompt),
+            conversationId = conversationId,
             isSending = true,
             isGeneratingImage = true,
             error = null
         )
         sendJob = viewModelScope.launch {
-            val imageResult = repository.generateImage(prompt)
+            val imageResult = repository.generateImage(prompt, conversationId)
                 .mapCatching { response ->
                     withContext(Dispatchers.IO) {
                         val bytes = Base64.decode(response.imageBase64, Base64.DEFAULT)
                         val dir = File(context.cacheDir, "ai_images").apply { mkdirs() }
-                        File(dir, "${UUID.randomUUID()}.jpg").also { it.writeBytes(bytes) }.absolutePath
+                        // Dinamai sesuai kunci server supaya saat riwayat dibuka lagi file ini langsung dipakai.
+                        File(dir, response.imageKey ?: "${UUID.randomUUID()}.jpg").also { it.writeBytes(bytes) }.absolutePath
                     }
                 }
             ensureActive()
@@ -555,7 +625,7 @@ class LnAiViewModel @Inject constructor(
         sendJob = viewModelScope.launch {
             val pdf = withContext(Dispatchers.IO) { runCatching { PdfTools.extractText(context, uri) } }
                 .getOrElse { failProofread(it.message ?: "PDF tidak dapat dibaca."); return@launch }
-            proofreadText(fileName, pdf.text, "${pdf.pageCount} halaman, ")
+            proofreadText(fileName, pdf.text, "${pdf.pageCount} halaman, ", "📄 $fileName\nTolong koreksi dokumen ini.")
         }
     }
 
@@ -570,7 +640,7 @@ class LnAiViewModel @Inject constructor(
         )
         sendJob = viewModelScope.launch {
             val info = current.studyDocInfo
-            proofreadText(fileName, full, if (info.isNotEmpty()) "$info, " else "")
+            proofreadText(fileName, full, if (info.isNotEmpty()) "$info, " else "", "📄 $fileName\n$userMessage")
         }
     }
 
@@ -583,7 +653,7 @@ class LnAiViewModel @Inject constructor(
     }
 
     /** Inti koreksi: potong per bagian, koreksi lewat server, lalu tampilkan ringkasan + hasil yang bisa disimpan sebagai PDF. */
-    private suspend fun CoroutineScope.proofreadText(fileName: String, fullText: String, sizeLabel: String) {
+    private suspend fun CoroutineScope.proofreadText(fileName: String, fullText: String, sizeLabel: String, userText: String) {
         var text = fullText
         var trimmed = false
         if (text.length > PdfTools.MAX_CHARS) {
@@ -643,12 +713,18 @@ class LnAiViewModel @Inject constructor(
             if (limitHit) append("\n• Batas pemakaian tercapai, sisa dokumen belum dikoreksi")
             if (trimmed) append("\n• Dokumen terlalu panjang, hanya sebagian awal yang diproses")
         }
+        val corrected = out.toString().trim()
+        // Hasil koreksi ikut masuk riwayat (teksnya; tombol simpan PDF hanya ada di sesi ini).
+        val conversationId = _uiState.value.conversationId ?: UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_LAST_CONVERSATION, conversationId).apply()
         _uiState.value = _uiState.value.copy(
             messages = _uiState.value.messages + LnAiMessage(
-                "assistant", summary, docName = fileName, docText = out.toString().trim()
+                "assistant", summary, docName = fileName, docText = corrected
             ),
+            conversationId = conversationId,
             isSending = false, progress = null, error = null
         )
+        viewModelScope.launch { repository.appendTurn(conversationId, userText, "$summary\n\n$corrected") }
     }
 
     /** Simpan teks hasil koreksi sebagai PDF baru ke [uri] pilihan user. */
@@ -717,14 +793,14 @@ class LnAiViewModel @Inject constructor(
 
     fun stopVoiceMode() = voiceMode.stop()
 
-    /** Nyalakan/matikan panggilan "Nana". Izin mikrofon harus sudah diberikan saat menyalakan. */
+    /** Nyalakan/matikan panggilan "Leo". Izin mikrofon harus sudah diberikan saat menyalakan. */
     fun setWakeWordEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_WAKE_WORD, enabled).apply()
         _uiState.update { it.copy(wakeEnabled = enabled) }
         if (!enabled) wakeWord.stop()
     }
 
-    /** Mulai mendengar "Nana" (dipanggil layar saat kondisinya cocok). */
+    /** Mulai mendengar "Leo" (dipanggil layar saat kondisinya cocok). */
     fun startWakeWord() {
         if (_uiState.value.wakeEnabled) {
             wakeWord.start()
@@ -779,6 +855,7 @@ class LnAiViewModel @Inject constructor(
         const val KEY_LAST_CONVERSATION = "last_conversation_id"
         const val KEY_WAKE_WORD = "wake_word_enabled"
         const val KEY_BARGE_IN = "voice_barge_in_enabled"
+        const val KEY_MODEL = "selected_model"
         /** Jumlah bagian dokumen yang dikoreksi bersamaan. */
         const val PROOFREAD_PARALLEL = 3
     }

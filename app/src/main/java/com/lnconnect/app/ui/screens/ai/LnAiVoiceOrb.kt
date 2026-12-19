@@ -118,7 +118,7 @@ private fun buildBlob(
 }
 
 /**
- * Orb Nana versi modern: tiga gumpalan cahaya cair yang saling melebur, inti kaca (glass) dengan kilau,
+ * Orb Leo versi modern: tiga gumpalan cahaya cair yang saling melebur, inti kaca (glass) dengan kilau,
  * dan kontur riak tipis di sekelilingnya. Bentuk berdenyut mengikuti [level] (suara mikrofon saat
  * mendengar, suara AI saat bicara). Warna berganti sesuai [phase].
  */
@@ -368,7 +368,7 @@ fun LnAiVoiceModeScreen(
     controller: LnAiVoiceMode,
     languageLabel: String,
     onClose: () -> Unit,
-    /** True bila panggilan "Hei Nana" aktif: ditampilkan sebagai petunjuk saat mode suara dijeda. */
+    /** True bila panggilan "Hei Leo" aktif: ditampilkan sebagai petunjuk saat mode suara dijeda. */
     wakeHint: Boolean = false
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
@@ -385,7 +385,7 @@ fun LnAiVoiceModeScreen(
         VoicePhase.Thinking -> "Berpikir…"
         VoicePhase.Speaking -> "Berbicara · ketuk orb untuk menyela"
         VoicePhase.Paused ->
-            if (wakeHint) "Dijeda · ucapkan \"Hei Nana\" atau ketuk orb" else "Dijeda · ketuk orb untuk bicara"
+            if (wakeHint) "Dijeda · ucapkan \"Hei Leo\" atau ketuk orb" else "Dijeda · ketuk orb untuk bicara"
         VoicePhase.Idle -> "Ketuk orb untuk mulai"
         VoicePhase.Error -> state.message ?: "Terjadi kesalahan. Ketuk orb untuk mencoba lagi."
     }
@@ -419,7 +419,7 @@ fun LnAiVoiceModeScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Nana", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Leo", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 Box(
                     Modifier.clip(RoundedCornerShape(50))

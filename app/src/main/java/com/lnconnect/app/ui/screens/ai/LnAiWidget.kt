@@ -57,12 +57,15 @@ object LnAiRich {
     sealed interface Part {
         data class Text(val text: String) : Part
         data class Widget(val html: String, val complete: Boolean) : Part
+        /** Kartu informasi native (ln-card): [json] mentah dari model, [complete] false bila masih ditulis/terpotong. */
+        data class Card(val json: String, val complete: Boolean) : Part
     }
 
     /** Batas ukuran kode widget; yang lebih besar dianggap tidak valid. */
     const val MAX_WIDGET_CHARS = 40_000
+    const val MAX_CARD_CHARS = 12_000
 
-    private val fence = Regex("""```ln-widget[ \t]*\r?\n?([\s\S]*?)(```|\z)""", RegexOption.IGNORE_CASE)
+    private val fence = Regex("""```ln-(widget|card)[ \t]*\r?\n?([\s\S]*?)(```|\z)""", RegexOption.IGNORE_CASE)
 
     fun parse(content: String): List<Part> {
         val parts = mutableListOf<Part>()
@@ -70,9 +73,11 @@ object LnAiRich {
         for (m in fence.findAll(content)) {
             val before = content.substring(last, m.range.first).trim()
             if (before.isNotEmpty()) parts += Part.Text(before)
-            val html = m.groupValues[1].trim()
-            val closed = m.groupValues[2] == "```"
-            parts += Part.Widget(html, complete = closed && html.isNotEmpty() && html.length <= MAX_WIDGET_CHARS)
+            val isCard = m.groupValues[1].equals("card", ignoreCase = true)
+            val body = m.groupValues[2].trim()
+            val closed = m.groupValues[3] == "```"
+            parts += if (isCard) Part.Card(body, complete = closed && body.isNotEmpty() && body.length <= MAX_CARD_CHARS)
+            else Part.Widget(body, complete = closed && body.isNotEmpty() && body.length <= MAX_WIDGET_CHARS)
             last = m.range.last + 1
         }
         val rest = content.substring(last).trim()
@@ -93,6 +98,8 @@ fun LnAiRichContent(content: String) {
         parts.forEach { part ->
             when (part) {
                 is LnAiRich.Part.Text -> MarkdownText(part.text)
+                is LnAiRich.Part.Card ->
+                    if (part.complete) LnAiInfoCardView(part.json) else LnAiInfoCardSkeleton()
                 is LnAiRich.Part.Widget ->
                     if (part.complete) LnAiWidgetCard(part.html)
                     else Text(

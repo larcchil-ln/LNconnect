@@ -22,8 +22,10 @@ data class AiChatRequest(
     @SerialName("doc_context") val docContext: String? = null,
     /** Pesan yang sedang dibalas (swipe/reply); dikirim sebagai konteks ke LN AI. */
     @SerialName("reply_to") val replyTo: AiReplyDto? = null,
-    /** Mode suara (Nana): server menjawab singkat tanpa markdown karena jawaban akan dibacakan. */
-    val voice: Boolean? = null
+    /** Mode suara (Leo): server menjawab singkat tanpa markdown karena jawaban akan dibacakan. */
+    val voice: Boolean? = null,
+    /** Id model pilihan pengguna (mis. "gemini-pro"). Null/"auto" = server memilih sendiri. */
+    val model: String? = null
 )
 @Serializable
 data class AiReplyDto(val role: String, val text: String)
@@ -78,9 +80,23 @@ data class AiTruncateRequest(@SerialName("from_created_at") val fromCreatedAt: L
 data class AiTtsRequest(val text: String, val lang: String? = null)
 
 @Serializable
-data class AiImageRequest(val prompt: String)
+data class AiModelDto(val id: String, val label: String, val note: String = "", val vision: Boolean = false)
 @Serializable
-data class AiImageResponse(@SerialName("image_base64") val imageBase64: String, val mime: String = "image/jpeg")
+data class AiModelsResponse(val models: List<AiModelDto> = emptyList())
+
+@Serializable
+data class AiImageRequest(val prompt: String, @SerialName("conversation_id") val conversationId: String? = null)
+@Serializable
+data class AiImageResponse(
+    @SerialName("image_base64") val imageBase64: String,
+    val mime: String = "image/jpeg",
+    /** Nama file gambar di riwayat server (null bila server lama / gagal menyimpan). */
+    @SerialName("image_key") val imageKey: String? = null
+)
+
+/** Catat satu giliran yang dibuat di aplikasi (mis. hasil koreksi dokumen) ke riwayat percakapan. */
+@Serializable
+data class AiAppendRequest(@SerialName("user_text") val userText: String, @SerialName("assistant_text") val assistantText: String)
 
 @Serializable
 data class AiProofreadRequest(val text: String)
@@ -107,6 +123,8 @@ interface AiApi {
     suspend fun speak(@Body request: AiTtsRequest): Response<ResponseBody>
     @POST("api/ai/image")
     suspend fun generateImage(@Body request: AiImageRequest): Response<AiImageResponse>
+    @GET("api/ai/models")
+    suspend fun getModels(): Response<AiModelsResponse>
     @POST("api/ai/chat")
     suspend fun sendMessage(@Body request: AiChatRequest): Response<AiChatResponse>
     /** Versi streaming (SSE): langkah status, kartu data, lalu jawaban yang mengalir. */
@@ -119,6 +137,11 @@ interface AiApi {
     suspend fun deleteConversation(@Path("id") conversationId: String): Response<Unit>
     @POST("api/ai/conversations/{id}/truncate")
     suspend fun truncateConversation(@Path("id") conversationId: String, @Body request: AiTruncateRequest): Response<Unit>
+    @POST("api/ai/conversations/{id}/append")
+    suspend fun appendTurn(@Path("id") conversationId: String, @Body request: AiAppendRequest): Response<Unit>
+    @Streaming
+    @GET("api/ai/images/{name}")
+    suspend fun getImage(@Path("name") name: String): Response<ResponseBody>
     @GET("api/ai/conversations/{id}/messages")
     suspend fun getMessages(@Path("id") conversationId: String): Response<AiMessagesResponse>
 }

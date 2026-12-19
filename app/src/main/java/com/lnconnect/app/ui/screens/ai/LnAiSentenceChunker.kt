@@ -8,7 +8,7 @@ package com.lnconnect.app.ui.screens.ai
  * Titik hanya dianggap akhir kalimat bila diikuti spasi/baris baru, jadi "3.5" atau "v1.2" tidak terpotong.
  */
 class LnAiSentenceChunker(
-    private val firstMin: Int = 16,
+    private val firstMin: Int = 8,
     private val nextMin: Int = 48,
     private val hardMax: Int = 260
 ) {

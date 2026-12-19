@@ -13,18 +13,18 @@ import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 
 /**
- * Pencocok kata panggil "Nana". Kata panggil harus berada di AWAL ucapan (boleh diawali "hei/hai/halo/oke"),
- * sehingga kalimat seperti "tadi nana bilang apa" atau "banana" / "nanas" tidak memicu.
+ * Pencocok kata panggil "Leo". Kata panggil harus berada di AWAL ucapan (boleh diawali "hei/hai/halo/oke"),
+ * sehingga kalimat seperti "tadi leo bilang apa" atau "baleo" / "leos" tidak memicu.
  */
 object LnAiWakeWordMatcher {
     private const val SEP = "[\\s,.!?:;…]"
     private val pattern = Regex(
         "^\\s*(?:(?:hey|hei|hai|halo|hallo|hello|hi|oke|ok|okay|eh|woi)$SEP+)?" +
-            "(?:nana+h?|nanna|na\\s+na)(?=$SEP|$)$SEP*",
+            "(?:le+o+h?|lio+|leyo|le\\s+o)(?=$SEP|$)$SEP*",
         RegexOption.IGNORE_CASE
     )
 
-    /** @return `null` bila tidak ada kata panggil; selain itu sisa perintah setelah "Nana" (bisa kosong). */
+    /** @return `null` bila tidak ada kata panggil; selain itu sisa perintah setelah "Leo" (bisa kosong). */
     fun match(raw: String): String? {
         val m = pattern.find(raw) ?: return null
         return raw.substring(m.range.last + 1).trim()
@@ -32,14 +32,14 @@ object LnAiWakeWordMatcher {
 }
 
 /**
- * Mendengarkan kata panggil "Nana" selama layar LN AI terbuka. Memakai pengenalan suara bawaan HP
+ * Mendengarkan kata panggil "Leo" selama layar LN AI terbuka. Memakai pengenalan suara bawaan HP
  * (bukan layanan latar belakang), jadi hanya aktif saat dipanggil [start] dan berhenti di [stop].
  * Semua pemanggilan harus dari main thread.
  */
 class LnAiWakeWord(
     private val context: Context,
     private val languageTag: () -> String,
-    /** Dipanggil sekali saat "Nana" terdengar, dengan sisa perintah (kosong bila hanya memanggil). Pendengar sudah berhenti. */
+    /** Dipanggil sekali saat "Leo" terdengar, dengan sisa perintah (kosong bila hanya memanggil). Pendengar sudah berhenti. */
     private val onWake: (String) -> Unit,
     /** Dipanggil bila pendengar tidak bisa lanjut (izin, internet, layanan suara). Pendengar sudah berhenti. */
     private val onProblem: (String) -> Unit
@@ -55,11 +55,11 @@ class LnAiWakeWord(
     fun start() {
         if (isRunning) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            onProblem("Izin mikrofon diperlukan untuk memanggil Nana.")
+            onProblem("Izin mikrofon diperlukan untuk memanggil Leo.")
             return
         }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            onProblem("Pengenalan suara tidak tersedia di HP ini, jadi panggilan \"Nana\" tidak bisa dipakai.")
+            onProblem("Pengenalan suara tidak tersedia di HP ini, jadi panggilan \"Leo\" tidak bisa dipakai.")
             return
         }
         isRunning = true
@@ -134,14 +134,14 @@ class LnAiWakeWord(
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                         giveUp("Izin mikrofon ditolak. Aktifkan di Pengaturan HP.")
                     SpeechRecognizer.ERROR_AUDIO ->
-                        giveUp("Mikrofon sedang dipakai aplikasi lain, jadi panggilan \"Nana\" dimatikan.")
+                        giveUp("Mikrofon sedang dipakai aplikasi lain, jadi panggilan \"Leo\" dimatikan.")
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
-                        giveUp("Panggilan \"Nana\" butuh internet. Periksa koneksi lalu aktifkan lagi.")
+                        giveUp("Panggilan \"Leo\" butuh internet. Periksa koneksi lalu aktifkan lagi.")
                     10, 12, 13 ->
                         giveUp("Layanan suara Google membatasi atau belum mendukung bahasa ini.")
                     else -> {
                         failures++
-                        if (failures > 5) giveUp("Panggilan \"Nana\" berhenti karena pengenalan suara terus gagal.")
+                        if (failures > 5) giveUp("Panggilan \"Leo\" berhenti karena pengenalan suara terus gagal.")
                         else restart(800L * failures)
                     }
                 }
