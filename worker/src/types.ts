@@ -15,6 +15,10 @@ export interface Env {
   ELEVENLABS_VOICE_ID?: string;
   /** ID model TTS ElevenLabs (opsional). Kosong = Flash v2.5 bawaan di ai.ts. */
   ELEVENLABS_MODEL_ID?: string;
+  /** API key Google AI Studio (secret, opsional). Ada = LN AI memakai Gemini lebih dulu, Workers AI jadi cadangan. */
+  GEMINI_API_KEY?: string;
+  /** ID model Gemini (opsional). Kosong = GEMINI_DEFAULT_MODEL di ai.ts. Lihat daftar model gratis di Google AI Studio. */
+  GEMINI_MODEL?: string;
   TURN_KEY_ID?: string;
   TURN_API_TOKEN?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
