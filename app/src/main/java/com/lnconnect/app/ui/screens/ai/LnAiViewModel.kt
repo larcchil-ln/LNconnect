@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lnconnect.app.data.api.AiCardDto
 import com.lnconnect.app.data.api.AiConversationDto
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.PdfTools
@@ -36,7 +37,9 @@ data class LnAiMessage(
     val time: Long = System.currentTimeMillis(),
     /** Nama file asal & teks hasil koreksi (jika pesan ini hasil koreksi dokumen). */
     val docName: String? = null,
-    val docText: String? = null
+    val docText: String? = null,
+    /** Kartu visual cuaca/berita dari data real-time (hanya untuk balasan baru, tidak disimpan di riwayat). */
+    val cards: List<AiCardDto> = emptyList()
 )
 data class LnAiUiState(
     val messages: List<LnAiMessage> = emptyList(),
@@ -132,7 +135,7 @@ class LnAiViewModel @Inject constructor(
             result
                 .onSuccess { response ->
                     _uiState.value = _uiState.value.copy(
-                        messages = _uiState.value.messages + LnAiMessage("assistant", response.answer),
+                        messages = _uiState.value.messages + LnAiMessage("assistant", response.answer, cards = response.cards),
                         conversationId = response.conversationId,
                         isSending = false,
                         error = null

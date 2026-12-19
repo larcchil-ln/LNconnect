@@ -17,7 +17,38 @@ data class AiChatRequest(
     @SerialName("image_mime") val imageMime: String? = null
 )
 @Serializable
-data class AiChatResponse(@SerialName("conversation_id") val conversationId: String, val answer: String, @SerialName("created_at") val createdAt: Long = 0L)
+data class AiChatResponse(
+    @SerialName("conversation_id") val conversationId: String,
+    val answer: String,
+    @SerialName("created_at") val createdAt: Long = 0L,
+    /** Kartu visual opsional (cuaca / berita) dari data real-time. Server lama tidak mengirimnya. */
+    val cards: List<AiCardDto> = emptyList()
+)
+@Serializable
+data class AiWeatherNowDto(
+    val temp: Int = 0, val feels: Int = 0, val humidity: Int = 0, val wind: Int = 0,
+    val rain: Double = 0.0, val emoji: String = "", val text: String = "", val time: String = ""
+)
+@Serializable
+data class AiWeatherDayDto(
+    val label: String = "", val emoji: String = "", val text: String = "",
+    val min: Int = 0, val max: Int = 0, val rain: Int? = null
+)
+@Serializable
+data class AiNewsItemDto(
+    val title: String = "", val url: String = "", val source: String = "",
+    val date: String? = null, val snippet: String = ""
+)
+/** Satu kartu visual: type "weather" memakai location/current/days; type "news" memakai title/items. */
+@Serializable
+data class AiCardDto(
+    val type: String,
+    val title: String? = null,
+    val location: String? = null,
+    val current: AiWeatherNowDto? = null,
+    val days: List<AiWeatherDayDto> = emptyList(),
+    val items: List<AiNewsItemDto> = emptyList()
+)
 @Serializable
 data class AiConversationDto(val id: String, val title: String, @SerialName("created_at") val createdAt: Long, @SerialName("updated_at") val updatedAt: Long)
 @Serializable

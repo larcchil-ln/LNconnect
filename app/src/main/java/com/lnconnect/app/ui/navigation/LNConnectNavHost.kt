@@ -64,7 +64,9 @@ sealed interface LNRoute {
         val caption: String = "",
         val isViewOnce: Boolean = false,
         val isIncoming: Boolean = false,
-        val isVideoNote: Boolean = false
+        val isVideoNote: Boolean = false,
+        /** Jika diisi, penampil menjadi galeri geser untuk semua foto/video di chat ini. */
+        val chatId: String = ""
     ) : LNRoute
 
     @Serializable
@@ -325,6 +327,7 @@ fun LNConnectNavHost(
                     isViewOnce = args.isViewOnce,
                     isIncoming = args.isIncoming,
                     isVideoNote = args.isVideoNote,
+                    chatId = args.chatId,
                     onBack = safePopBack
                 )
             }

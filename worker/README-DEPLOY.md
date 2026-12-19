@@ -44,6 +44,7 @@ npx wrangler secret put JWT_SECRET
 *(Opsional untuk fase selanjutnya)*:
 - Fase 5 (WebRTC TURN): `npx wrangler secret put TURN_KEY_ID` dan `TURN_API_TOKEN`
 - Fase 6 (FCM Push): `npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON`
+- LN AI data real-time berita/info umum (Tavily): `npx wrangler secret put TAVILY_API_KEY` (opsional; cuaca via Open-Meteo tidak butuh key)
 
 ## Langkah 6 — Deploy Worker
 ```bash

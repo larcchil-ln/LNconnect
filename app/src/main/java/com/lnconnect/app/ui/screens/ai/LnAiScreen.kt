@@ -411,6 +411,13 @@ fun LnAiScreen(
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 MarkdownText(message.content)
+                                if (message.cards.isNotEmpty()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    message.cards.forEach { card ->
+                                        LnAiCard(card)
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                }
                                 message.docText?.let { doc ->
                                     val baseName = (message.docName ?: "dokumen").removeSuffix(".pdf").removeSuffix(".PDF")
                                     Spacer(Modifier.height(8.dp))

@@ -949,7 +949,8 @@ fun ChatRoomScreen(
                                                         isViewOnce = target.viewOnce,
                                                         isIncoming = target.senderId != uiState.currentUserId,
                                                         isVideoNote = target.type == "video" &&
-                                                            viewModel.parseMediaMeta(target.mediaMetaJson)?.isVideoNote == true
+                                                            viewModel.parseMediaMeta(target.mediaMetaJson)?.isVideoNote == true,
+                                                        chatId = uiState.chatId
                                                     )
                                                 )
                                             },
@@ -1513,7 +1514,8 @@ fun ChatRoomScreen(
                             isViewOnce = false,
                             isIncoming = target.senderId != uiState.currentUserId,
                             isVideoNote = target.type == "video" &&
-                                viewModel.parseMediaMeta(target.mediaMetaJson)?.isVideoNote == true
+                                viewModel.parseMediaMeta(target.mediaMetaJson)?.isVideoNote == true,
+                            chatId = uiState.chatId
                         )
                     )
                 }
