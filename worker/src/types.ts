@@ -21,6 +21,10 @@ export interface Env {
   GEMINI_MODEL?: string;
   /** ID model Gemini untuk membuat gambar (opsional). Kosong = gemini-2.5-flash-image di ai.ts. */
   GEMINI_IMAGE_MODEL?: string;
+  /** API key Groq (secret, opsional). Ada = jadi cadangan kedua setelah Gemini, dan utama untuk koreksi dokumen. */
+  GROQ_API_KEY?: string;
+  /** ID model Groq (opsional). Kosong = openai/gpt-oss-120b di ai.ts. */
+  GROQ_MODEL?: string;
   TURN_KEY_ID?: string;
   TURN_API_TOKEN?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
