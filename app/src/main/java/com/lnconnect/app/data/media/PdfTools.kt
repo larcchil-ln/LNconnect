@@ -30,6 +30,12 @@ object PdfTools {
     const val MAX_CHARS = 60_000
     private const val CHUNK_SIZE = 3000
 
+    // Batas fitur "PDF untuk dipelajari" (LN AI mode belajar).
+    const val STUDY_MAX_BYTES = 25L * 1024 * 1024
+    const val STUDY_MAX_PAGES = 300
+    const val STUDY_MAX_CHARS = 800_000
+    const val STUDY_CONTEXT_CHARS = 10_000
+
     fun displayName(context: Context, uri: Uri): String {
         val name = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -64,6 +70,130 @@ object PdfTools {
             throw PdfTextException("Tidak ada teks yang bisa dibaca. PDF ini mungkin hasil scan (berupa gambar).")
         }
         return PdfText(text, pages)
+    }
+
+    /** Ukuran file dalam byte, atau null bila tidak diketahui. */
+    fun fileSize(context: Context, uri: Uri): Long? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+        }
+    }.getOrNull()
+
+    /** Ekstrak teks PDF untuk belajar. Dibatasi [STUDY_MAX_BYTES] dan [STUDY_MAX_PAGES]. Jalankan di background thread. */
+    fun extractForStudy(context: Context, uri: Uri): PdfText {
+        val size = fileSize(context, uri)
+        if (size != null && size > STUDY_MAX_BYTES) {
+            throw PdfTextException("PDF terlalu besar (maksimal ${STUDY_MAX_BYTES / (1024 * 1024)} MB).")
+        }
+        PDFBoxResourceLoader.init(context.applicationContext)
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: throw PdfTextException("File tidak dapat dibuka.")
+        var raw = ""
+        var pages = 0
+        try {
+            stream.use { input ->
+                PDDocument.load(input).use { doc ->
+                    if (doc.isEncrypted) throw PdfTextException("PDF ini dilindungi kata sandi, jadi tidak bisa dibaca.")
+                    pages = doc.numberOfPages
+                    if (pages > STUDY_MAX_PAGES) {
+                        throw PdfTextException("PDF terlalu panjang ($pages halaman, maksimal $STUDY_MAX_PAGES). Potong dulu bagian yang ingin dipelajari.")
+                    }
+                    raw = PDFTextStripper().apply { sortByPosition = true }.getText(doc)
+                }
+            }
+        } catch (e: PdfTextException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            throw PdfTextException("PDF terlalu berat untuk dibuka di HP ini. Coba PDF yang lebih kecil.")
+        } catch (e: Exception) {
+            throw PdfTextException("PDF tidak dapat dibaca. Pastikan file tidak rusak.")
+        }
+        var text = reflow(raw)
+        if (text.isBlank()) {
+            throw PdfTextException("Tidak ada teks yang bisa dibaca. PDF ini mungkin hasil scan (berupa gambar).")
+        }
+        if (text.length > STUDY_MAX_CHARS) {
+            val cut = text.lastIndexOf("\n\n", STUDY_MAX_CHARS).takeIf { it > 0 } ?: STUDY_MAX_CHARS
+            text = text.substring(0, cut)
+        }
+        return PdfText(text, pages)
+    }
+
+    private val STOPWORDS = setOf(
+        "jelaskan", "jelas", "secara", "rinci", "detail", "menggunakan", "pakai", "bahasa", "bayi", "koas",
+        "yang", "dari", "pada", "bagian", "upload", "unggah", "kalau", "jika", "animasi", "kuis", "quiz",
+        "tambahkan", "biar", "paham", "luar", "kepala", "dengan", "untuk", "atau", "tolong", "buatkan", "buat",
+        "tentang", "materi", "file", "pdf", "dokumen", "saya", "kamu", "bisa", "tidak", "juga", "ini", "itu",
+        "ada", "agar", "supaya", "contoh", "visual", "diagram", "simulasi", "interaktif", "aku", "gak", "ya"
+    )
+
+    /** Kata kunci dari pertanyaan beserta bobotnya. Istilah dalam tanda kutip dianggap topik utama. */
+    internal fun studyKeywords(question: String): Map<String, Int> {
+        val q = question.lowercase()
+        val result = LinkedHashMap<String, Int>()
+        Regex("""[“"]([^”"]{3,60})[”"]""").findAll(q).forEach { m ->
+            val term = m.groupValues[1].trim()
+            if (term.isNotEmpty()) result[term] = 5
+        }
+        if (result.isNotEmpty()) return result
+        Regex("""\p{L}{4,}""").findAll(q)
+            .map { it.value }
+            .filter { it !in STOPWORDS }
+            .distinct()
+            .take(8)
+            .forEach { result[it] = 1 }
+        return result
+    }
+
+    private fun countOccurrences(hay: String, needle: String): Int {
+        var n = 0
+        var i = hay.indexOf(needle)
+        while (i >= 0) { n++; i = hay.indexOf(needle, i + needle.length) }
+        return n
+    }
+
+    /**
+     * Pilih bagian teks PDF yang paling relevan dengan [question] (maksimal [maxChars] karakter).
+     * Bagian lanjutan dari tiap bagian terbaik ikut disertakan karena satu topik sering menyambung ke paragraf berikutnya.
+     */
+    fun selectRelevant(text: String, question: String, maxChars: Int = STUDY_CONTEXT_CHARS): String {
+        if (text.length <= maxChars) return text
+        val chunks = chunk(text)
+        if (chunks.isEmpty()) return text.take(maxChars)
+
+        fun fromStart(): String {
+            val sb = StringBuilder()
+            for (c in chunks) {
+                if (sb.length + c.length + 2 > maxChars) break
+                if (sb.isNotEmpty()) sb.append("\n\n")
+                sb.append(c)
+            }
+            return sb.toString().ifEmpty { chunks.first().take(maxChars) }
+        }
+
+        val keywords = studyKeywords(question)
+        if (keywords.isEmpty()) return fromStart()
+        val lowered = chunks.map { it.lowercase() }
+        val scores = lowered.map { c ->
+            keywords.entries.sumOf { (word, weight) -> minOf(countOccurrences(c, word), 8) * weight }
+        }
+        val ranked = scores.indices.filter { scores[it] > 0 }.sortedByDescending { scores[it] }
+        if (ranked.isEmpty()) return fromStart()
+
+        val picked = linkedSetOf<Int>()
+        var used = 0
+        for (i in ranked) {
+            for (j in listOf(i, i + 1)) {
+                if (j !in chunks.indices || j in picked) continue
+                val add = chunks[j].length + 8
+                if (used + add > maxChars) continue
+                picked += j
+                used += add
+            }
+            if (used >= maxChars) break
+        }
+        if (picked.isEmpty()) return chunks[ranked.first()].take(maxChars)
+        return picked.sorted().joinToString("\n\n…\n\n") { chunks[it] }
     }
 
     /** Gabungkan baris-baris hasil ekstraksi menjadi paragraf utuh. */

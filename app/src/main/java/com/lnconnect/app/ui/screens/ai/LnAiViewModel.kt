@@ -59,7 +59,10 @@ data class LnAiUiState(
     val isRestoring: Boolean = false,
     /** Daftar riwayat percakapan untuk panel Riwayat. */
     val conversations: List<AiConversationDto> = emptyList(),
-    val historyLoading: Boolean = false
+    val historyLoading: Boolean = false,
+    /** PDF yang sedang dipelajari (mode belajar): nama file dan jumlah halaman. */
+    val studyDocName: String? = null,
+    val studyDocPages: Int = 0
 )
 
 @HiltViewModel
@@ -76,6 +79,8 @@ class LnAiViewModel @Inject constructor(
     private val voice = LnAiVoice(context) { _uiState.update { it.copy(speakingIndex = -1) } }
     private val prefs = context.getSharedPreferences("ln_ai", Context.MODE_PRIVATE)
     private var sendJob: Job? = null
+    /** Teks lengkap PDF yang sedang dipelajari; hanya potongan relevan yang dikirim ke server. */
+    private var studyText: String? = null
 
     init {
         // Buka kembali percakapan terakhir agar sesi tidak hilang saat keluar lalu masuk lagi.
@@ -106,8 +111,10 @@ class LnAiViewModel @Inject constructor(
         val conversationId = current.conversationId ?: UUID.randomUUID().toString()
         prefs.edit().putString(KEY_LAST_CONVERSATION, conversationId).apply()
         val withoutImage = imageUri == null
+        val studyName = current.studyDocName.takeIf { studyText != null }
+        val shownMessage = if (studyName != null) "📄 $studyName\n$message" else message
         _uiState.value = current.copy(
-            messages = if (withoutImage) current.messages + LnAiMessage("user", message) else current.messages,
+            messages = if (withoutImage) current.messages + LnAiMessage("user", shownMessage) else current.messages,
             conversationId = conversationId,
             isSending = true,
             error = null,
@@ -130,7 +137,13 @@ class LnAiViewModel @Inject constructor(
                     st.copy(messages = st.messages + LnAiMessage("user", message, imagePath = prepared.first), progress = null)
                 }
             }
-            val result = repository.sendMessage(message, conversationId, imageBase64, imageBase64?.let { "image/jpeg" })
+            val docContext = studyName?.let {
+                studyText?.let { full -> withContext(Dispatchers.Default) { PdfTools.selectRelevant(full, message) } }
+            }
+            val result = repository.sendMessage(
+                message, conversationId, imageBase64, imageBase64?.let { "image/jpeg" },
+                docName = studyName?.takeIf { docContext != null }, docContext = docContext
+            )
             ensureActive() // dibatalkan lewat tombol Stop -> jangan tampilkan apa pun
             result
                 .onSuccess { response ->
@@ -140,7 +153,7 @@ class LnAiViewModel @Inject constructor(
                         isSending = false,
                         error = null
                     )
-                    if (_uiState.value.autoSpeak) speakText(response.answer, _uiState.value.messages.lastIndex)
+                    if (_uiState.value.autoSpeak) speakText(LnAiRich.plainText(response.answer), _uiState.value.messages.lastIndex)
                 }
                 .onFailure { error ->
                     _uiState.value = _uiState.value.copy(isSending = false, error = error.message ?: "Tidak dapat menghubungi LN AI.")
@@ -159,10 +172,11 @@ class LnAiViewModel @Inject constructor(
     fun openConversation(id: String) {
         sendJob?.cancel(); sendJob = null
         voice.stop()
+        studyText = null
         _uiState.update {
             it.copy(
                 messages = emptyList(), conversationId = id, isRestoring = true, isSending = false,
-                progress = null, error = null, speakingIndex = -1
+                progress = null, error = null, speakingIndex = -1, studyDocName = null, studyDocPages = 0
             )
         }
         prefs.edit().putString(KEY_LAST_CONVERSATION, id).apply()
@@ -257,6 +271,35 @@ class LnAiViewModel @Inject constructor(
 
     private fun failProofread(message: String) {
         _uiState.value = _uiState.value.copy(isSending = false, progress = null, error = message)
+    }
+
+    /** Lampirkan PDF untuk dipelajari. Teks dibaca di HP; tiap pertanyaan hanya mengirim bagian yang relevan. */
+    fun attachStudyPdf(uri: Uri) {
+        val current = _uiState.value
+        if (current.isSending) return
+        val fileName = PdfTools.displayName(context, uri)
+        _uiState.value = current.copy(isSending = true, error = null, progress = "Membaca PDF...")
+        sendJob = viewModelScope.launch {
+            val pdf = withContext(Dispatchers.IO) { runCatching { PdfTools.extractForStudy(context, uri) } }
+                .getOrElse { err ->
+                    ensureActive()
+                    _uiState.update { st -> st.copy(isSending = false, progress = null, error = err.message ?: "PDF tidak dapat dibaca.") }
+                    return@launch
+                }
+            ensureActive()
+            studyText = pdf.text
+            _uiState.update { st ->
+                st.copy(
+                    isSending = false, progress = null, studyDocName = fileName, studyDocPages = pdf.pageCount,
+                    notice = "PDF siap (${pdf.pageCount} halaman). Tanyakan bagian yang ingin dipelajari."
+                )
+            }
+        }
+    }
+
+    fun removeStudyPdf() {
+        studyText = null
+        _uiState.update { it.copy(studyDocName = null, studyDocPages = 0) }
     }
 
     /** Baca PDF, koreksi per bagian lewat LN AI, lalu tampilkan hasil yang siap diekspor. */
@@ -359,7 +402,7 @@ class LnAiViewModel @Inject constructor(
         val state = _uiState.value
         val message = state.messages.getOrNull(index) ?: return
         if (state.speakingIndex == index) { stopSpeaking(); return }
-        speakText(message.content, index)
+        speakText(LnAiRich.plainText(message.content), index)
     }
 
     private fun speakText(text: String, index: Int) {
@@ -388,7 +431,7 @@ class LnAiViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(notice = "Membuat file suara...") }
             val tmp = File(context.cacheDir, "ai_voice_${UUID.randomUUID()}.wav")
-            val made = voice.synthesizeToFile(message.content, Locale.forLanguageTag(_uiState.value.voiceLang), tmp)
+            val made = voice.synthesizeToFile(LnAiRich.plainText(message.content), Locale.forLanguageTag(_uiState.value.voiceLang), tmp)
             if (!made || !tmp.exists() || tmp.length() == 0L) {
                 tmp.delete()
                 _uiState.update { it.copy(notice = "Gagal membuat suara. Pastikan suara bahasa ini terpasang di HP.") }
@@ -412,6 +455,7 @@ class LnAiViewModel @Inject constructor(
         sendJob?.cancel(); sendJob = null
         voice.stop()
         prefs.edit().remove(KEY_LAST_CONVERSATION).apply()
+        studyText = null
         _uiState.update { LnAiUiState(voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, conversations = it.conversations) }
     }
     fun clearError() { _uiState.value = _uiState.value.copy(error = null) }

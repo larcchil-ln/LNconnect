@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -102,6 +103,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -153,6 +155,9 @@ fun LnAiScreen(
     val clipboard = LocalClipboardManager.current
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.proofreadPdf(it) }
+    }
+    val studyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.attachStudyPdf(it) }
     }
     var viewerPath by remember { mutableStateOf<String?>(null) }
     var pendingImage by remember { mutableStateOf<Uri?>(null) }
@@ -321,6 +326,9 @@ fun LnAiScreen(
                                 suggestions.forEach { (icon, label, example) ->
                                     SuggestionRow(icon, label) { prompt = example }
                                 }
+                                SuggestionRow(Icons.Rounded.AttachFile, "Pelajari PDF-ku dengan penjelasan dan animasi.") {
+                                    studyPicker.launch(arrayOf("application/pdf"))
+                                }
                                 SuggestionRow(Icons.Rounded.Spellcheck, "Koreksi file PDF-ku dan simpan jadi PDF baru.") {
                                     pdfPicker.launch(arrayOf("application/pdf"))
                                 }
@@ -410,7 +418,7 @@ fun LnAiScreen(
                                     )
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                MarkdownText(message.content)
+                                LnAiRichContent(message.content)
                                 if (message.cards.isNotEmpty()) {
                                     Spacer(Modifier.height(10.dp))
                                     message.cards.forEach { card ->
@@ -468,7 +476,7 @@ fun LnAiScreen(
                                     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         IconButton(
                                             onClick = {
-                                                clipboard.setText(AnnotatedString(message.content))
+                                                clipboard.setText(AnnotatedString(LnAiRich.plainText(message.content)))
                                                 Toast.makeText(context, "Jawaban disalin", Toast.LENGTH_SHORT).show()
                                             },
                                             modifier = Modifier.size(34.dp)
@@ -536,6 +544,29 @@ fun LnAiScreen(
                                 }
                             }
                         }
+                        state.studyDocName?.let { docName ->
+                            Row(
+                                Modifier.padding(start = 8.dp, top = 6.dp, bottom = 2.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(colors.primaryStart.copy(alpha = 0.14f))
+                                    .padding(start = 10.dp, end = 2.dp)
+                                    .testTag("ln_ai_study_chip"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(16.dp))
+                                Text(
+                                    "  $docName · ${state.studyDocPages} hal",
+                                    color = colors.textPrimary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 220.dp)
+                                )
+                                IconButton(onClick = { viewModel.removeStudyPdf() }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Lepas PDF", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        }
                         TextField(
                             value = prompt,
                             onValueChange = { prompt = it },
@@ -545,6 +576,7 @@ fun LnAiScreen(
                                     when {
                                         imageMode -> "Deskripsikan gambar yang ingin dibuat..."
                                         pendingImage != null -> "Tanyakan sesuatu tentang gambar ini..."
+                                        state.studyDocName != null -> "Tanyakan bagian PDF, mis. “hidrokel”..."
                                         else -> "Tanya LN AI apa saja..."
                                     }
                                 )
@@ -577,6 +609,14 @@ fun LnAiScreen(
                                         onClick = {
                                             attachMenuOpen = false
                                             imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("PDF untuk dipelajari") },
+                                        leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                                        onClick = {
+                                            attachMenuOpen = false
+                                            studyPicker.launch(arrayOf("application/pdf"))
                                         }
                                     )
                                     DropdownMenuItem(

@@ -21,10 +21,12 @@ class AiRepository @Inject constructor(private val aiApi: AiApi) {
         message: String,
         conversationId: String?,
         imageBase64: String? = null,
-        imageMime: String? = null
+        imageMime: String? = null,
+        docName: String? = null,
+        docContext: String? = null
     ): Result<AiChatResponse> =
         try {
-            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime))
+            val response = aiApi.sendMessage(AiChatRequest(message, conversationId, imageBase64, imageMime, docName, docContext))
             val body = response.body()
             if (response.isSuccessful && body != null) Result.success(body)
             else {

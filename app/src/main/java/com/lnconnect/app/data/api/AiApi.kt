@@ -14,7 +14,10 @@ data class AiChatRequest(
     val message: String,
     @SerialName("conversation_id") val conversationId: String? = null,
     @SerialName("image_base64") val imageBase64: String? = null,
-    @SerialName("image_mime") val imageMime: String? = null
+    @SerialName("image_mime") val imageMime: String? = null,
+    /** Mode belajar: nama PDF dan potongan teks relevan yang dipilih di aplikasi. */
+    @SerialName("doc_name") val docName: String? = null,
+    @SerialName("doc_context") val docContext: String? = null
 )
 @Serializable
 data class AiChatResponse(

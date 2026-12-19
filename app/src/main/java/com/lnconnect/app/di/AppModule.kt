@@ -86,7 +86,8 @@ object AppModule {
             .authenticator(tokenRefreshAuthenticator)
             .addInterceptor(logging)
             .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            // LN AI mode belajar menulis jawaban panjang + kode animasi, jadi butuh waktu baca lebih lama.
+            .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
             .build()
     }
