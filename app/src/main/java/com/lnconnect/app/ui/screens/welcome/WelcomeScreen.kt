@@ -87,8 +87,8 @@ fun WelcomeScreen(
 
     // Logo muncul besar lalu mengecil mulus ke ukuran normal. Teks ikut bergeser ke posisi akhir
     // dari satu nilai animasi yang sama, jadi keduanya selalu sinkron dan tidak saling menimpa.
-    val logoSize = 168.dp
-    val startScale = 1.5f
+    val logoSize = 108.dp
+    val startScale = 1.3f
     val reducedMotion = rememberReducedMotion()
     val settle = remember { Animatable(if (reducedMotion) 1f else 0f) }
     LaunchedEffect(Unit) {

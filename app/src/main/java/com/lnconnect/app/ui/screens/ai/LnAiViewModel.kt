@@ -231,6 +231,8 @@ class LnAiViewModel @Inject constructor(
     )
     /** Teks lengkap PDF yang sedang dipelajari; hanya potongan relevan yang dikirim ke server. */
     private var studyText: String? = null
+    // Daftar isi zip (bila file terlampir berupa zip); dikirim bersama potongan yang relevan di tiap pertanyaan.
+    private var studyIndex: String? = null
 
     init {
         // Buka kembali percakapan terakhir agar sesi tidak hilang saat keluar lalu masuk lagi.
@@ -329,7 +331,7 @@ class LnAiViewModel @Inject constructor(
         val current = _uiState.value
         if (message.isEmpty() || current.isSending) return
         // File sudah terlampir dan pengguna minta dikoreksi -> jalankan koreksi dokumen, bukan tanya jawab.
-        if (imageUri == null && studyText != null && wantsProofread(message)) {
+        if (imageUri == null && studyText != null && studyIndex == null && wantsProofread(message)) {
             _uiState.update { it.copy(replyTarget = null) }
             proofreadAttached(message)
             return
@@ -372,7 +374,8 @@ class LnAiViewModel @Inject constructor(
                     withContext(Dispatchers.Default) {
                         val picked = PdfTools.selectRelevant(full, message)
                         // Beri tahu model bila yang dikirim hanya sebagian file, agar tidak mengklaim total/rata-rata seluruh file.
-                        if (picked.length < full.length) "(Catatan: ini hanya bagian file yang paling relevan dengan pertanyaan; file aslinya lebih panjang.)\n\n$picked" else picked
+                        val body = if (picked.length < full.length) "(Catatan: ini hanya bagian file yang paling relevan dengan pertanyaan; file aslinya lebih panjang.)\n\n$picked" else picked
+                        studyIndex?.let { idx -> "$idx\n\n$body" } ?: body
                     }
                 }
             }
@@ -531,7 +534,7 @@ class LnAiViewModel @Inject constructor(
     fun openConversation(id: String) {
         sendJob?.cancel(); sendJob = null
         voice.stop()
-        studyText = null
+        studyText = null; studyIndex = null
         _uiState.update {
             it.copy(
                 messages = emptyList(), conversationId = id, isRestoring = true, isSending = false,
@@ -705,19 +708,20 @@ class LnAiViewModel @Inject constructor(
                 }
             ensureActive()
             studyText = doc.text
+            studyIndex = doc.index.ifBlank { null }
             val label = if (doc.info.isNotEmpty()) " (${doc.info})" else ""
             _uiState.update { st ->
                 st.copy(
                     isSending = false, progress = null, studyDocName = fileName, studyDocPages = 0, studyDocInfo = doc.info,
-                    notice = "File siap$label. Tanyakan isinya, atau ketik \u201Ckoreksi\u201D untuk memperbaiki ejaan."
+                    notice = if (doc.index.isNotBlank()) "Zip siap$label. Tanyakan isinya atau minta periksa/perbaiki kode, mis. \u201Ccek bug di MainActivity.kt\u201D." else "File siap$label. Tanyakan isinya, atau ketik \u201Ckoreksi\u201D untuk memperbaiki ejaan."
                 )
             }
-            if (thenProofread) proofreadAttached("Tolong koreksi dokumen ini.")
+            if (thenProofread && doc.index.isBlank()) proofreadAttached("Tolong koreksi dokumen ini.")
         }
     }
 
     fun removeStudyPdf() {
-        studyText = null
+        studyText = null; studyIndex = null
         _uiState.update { it.copy(studyDocName = null, studyDocPages = 0, studyDocInfo = "") }
     }
 
@@ -999,7 +1003,7 @@ class LnAiViewModel @Inject constructor(
         sendJob?.cancel(); sendJob = null
         voice.stop()
         prefs.edit().remove(KEY_LAST_CONVERSATION).apply()
-        studyText = null
+        studyText = null; studyIndex = null
         _uiState.update {
             LnAiUiState(
                 voiceLang = it.voiceLang, autoSpeak = it.autoSpeak, wakeEnabled = it.wakeEnabled, bargeInEnabled = it.bargeInEnabled,

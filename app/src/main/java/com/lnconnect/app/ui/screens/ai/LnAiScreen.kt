@@ -75,6 +75,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.material.icons.rounded.GraphicEq
+import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -283,6 +287,11 @@ private fun LnAiScreenContent(
         }
     }
     var attachMenuOpen by remember { mutableStateOf(false) }
+    var owlMsg by remember { mutableStateOf<String?>(null) }
+    var owlTaps by remember { mutableStateOf(0) }
+    LaunchedEffect(owlMsg) {
+        if (owlMsg != null) { delay(1900); owlMsg = null }
+    }
     var modelMenuOpen by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
     // 0 = Percakapan, 1 = Semua prompt.
@@ -393,30 +402,23 @@ private fun LnAiScreenContent(
             Row(
                 modifier = Modifier.fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali", tint = colors.textPrimary)
                 }
-                Box(
-                    Modifier.size(42.dp)
-                        .clip(CircleShape)
-                        .background(Brush.radialGradient(listOf(Color(0xFF0E7A4E), Color(0xFF064E33))))
-                        .border(1.5.dp, AiAccent.copy(alpha = 0.75f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.Psychology, contentDescription = null, tint = Color(0xFFB9F6D5), modifier = Modifier.size(25.dp))
-                }
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text("LN AI", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    // Subjudul berubah mengikuti prompt pertama percakapan (beberapa kata saja).
+                Spacer(Modifier.width(48.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    // Kosong -> "LN AI"; setelah ada percakapan -> judul dari prompt pertama (seperti Claude).
                     val headerTitle = lnAiHeaderTitle(state.messages.firstOrNull { it.role == "user" }?.content)
-                    Crossfade(targetState = headerTitle, label = "aiHeaderTitle") { title ->
+                    val shownTitle = if (state.messages.isEmpty() || headerTitle == LN_AI_DEFAULT_SUBTITLE) "LN AI" else headerTitle
+                    Crossfade(targetState = shownTitle, label = "aiHeaderTitle") { title ->
                         Text(
                             title,
-                            color = colors.textSecondary,
-                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -504,8 +506,6 @@ private fun LnAiScreenContent(
                 }
             }
 
-            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.outline.copy(alpha = 0.45f)))
-
             // ===== Isi percakapan =====
             LazyColumn(
                 state = listState,
@@ -522,68 +522,33 @@ private fun LnAiScreenContent(
                 }
                 if (state.messages.isEmpty() && !state.isRestoring) {
                     item {
-                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            LnAiMascot(size = 214.dp)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "Halo, $firstName! 👋",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Ada yang bisa kubantu hari ini?",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.textSecondary,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(Modifier.height(8.dp))
+                        val name = firstName.ifBlank { "Teman" }
+                        val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+                        val greeting = when (hour) {
+                            in 5..10 -> "Cerah nih, $name"
+                            in 11..17 -> "Gimana siang ini, $name?"
+                            in 18..23 -> "Malam, $name"
+                            else -> "Begadang nih, $name"
                         }
-                    }
-                    item {
-                        Surface(
-                            color = Color.Transparent,
-                            shape = RoundedCornerShape(26.dp)
+                        val tapLines = listOf("Hehe, geli!", "Halo juga, $name!", "Ada yang bisa kubantu?", "Hoo hoo!")
+                        Column(
+                            Modifier.fillParentMaxSize().padding(bottom = 36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(Modifier.padding(start = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(22.dp))
-                                    Text("  Coba tanyakan:", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                                }
-                                suggestions.forEach { (icon, label, example) ->
-                                    SuggestionRow(icon, label) { prompt = example }
-                                }
-                                SuggestionRow(Icons.Rounded.AttachFile, "Analisis atau pelajari file-ku (PDF, Word, Excel, PowerPoint, dll).") {
-                                    proofreadAfterPick = false
-                                    filePicker.launch(arrayOf("*/*"))
-                                }
-                                SuggestionRow(Icons.Rounded.Spellcheck, "Koreksi dokumenku dan simpan jadi PDF baru.") {
-                                    proofreadAfterPick = true
-                                    filePicker.launch(arrayOf("*/*"))
-                                }
-                                SuggestionRow(Icons.Rounded.Image, "Buat gambar dan kirim hasilnya ke chat.") {
-                                    imageMode = true
-                                    prompt = "Kucing oranye memakai helm astronot di bulan, gaya kartun"
-                                }
+                            LnAiOwl(size = 260.dp) {
+                                owlMsg = tapLines[owlTaps % tapLines.size]
+                                owlTaps++
                             }
-                        }
-                    }
-                    item {
-                        Row(verticalAlignment = Alignment.Top) {
-                            AiAvatar()
-                            Column(Modifier.padding(start = 10.dp)) {
+                            Spacer(Modifier.height(8.dp))
+                            Crossfade(targetState = owlMsg ?: greeting, label = "aiGreeting") { line ->
                                 Text(
-                                    "Aku di sini, siap membantu kamu! Tanyakan apa saja, ya 😊",
-                                    Modifier.padding(top = 4.dp),
+                                    line,
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Normal,
                                     color = colors.textPrimary,
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                                Text(
-                                    formatTime(greetingTime),
-                                    Modifier.padding(start = 6.dp, top = 4.dp),
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.labelSmall
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -814,15 +779,15 @@ private fun LnAiScreenContent(
                 }
             }
 
-            // ===== Kolom input (luas & membesar seperti Claude) =====
+            // ===== Kolom input: ramping satu baris saat kosong, meluas saat mengetik =====
             Column(Modifier.navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 8.dp, top = 6.dp)) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(28.dp),
                     color = colors.surface,
-                    shadowElevation = 6.dp
+                    shadowElevation = 4.dp
                 ) {
-                    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                    Column(Modifier.padding(horizontal = 6.dp, vertical = 3.dp)) {
                         pendingImage?.let { uri ->
                             Box(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 4.dp)) {
                                 AsyncImage(
@@ -866,157 +831,183 @@ private fun LnAiScreenContent(
                         state.replyTarget?.let { target ->
                             LnAiReplyPreview(target, onClose = { viewModel.clearReply() })
                         }
-                        TextField(
-                            value = prompt,
-                            onValueChange = { prompt = it },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                            placeholder = {
-                                Text(
-                                    when {
-                                        imageMode && pendingImage != null -> "Tulis cara mengedit foto, mis. “jadikan karikatur”..."
-                                        imageMode -> "Deskripsikan gambar yang ingin dibuat..."
-                                        pendingImage != null -> "Tanya soal foto, atau minta diedit (mis. “ganti latar jadi pantai”)..."
-                                        state.studyDocName != null -> "Tanyakan isi file, mis. “hidrokel”, atau ketik “koreksi”..."
-                                        else -> "Tanya LN AI apa saja..."
+                        val hasText = prompt.isNotBlank()
+                        val expanded = hasText || pendingImage != null || imageMode || state.studyDocName != null ||
+                            state.replyTarget != null || state.isSending
+                        val canSendNow = hasText || pendingImage != null
+                        val showStop = state.isSending
+                        val showMic = !showStop && !canSendNow && !imageMode
+                        val enabledAction = showStop || showMic || canSendNow
+                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).animateContentSize()) {
+                            BasicTextField(
+                                value = prompt,
+                                onValueChange = { prompt = it },
+                                modifier = Modifier
+                                    .align(if (expanded) Alignment.TopStart else Alignment.CenterStart)
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = if (expanded) 12.dp else 48.dp,
+                                        end = if (expanded) 12.dp else 88.dp,
+                                        bottom = if (expanded) 50.dp else 0.dp
+                                    ),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
+                                cursorBrush = SolidColor(colors.primaryStart),
+                                minLines = 1,
+                                maxLines = 8,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                decorationBox = { inner ->
+                                    Box(
+                                        Modifier.heightIn(min = 48.dp).padding(top = if (expanded) 4.dp else 0.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (prompt.isEmpty()) {
+                                            Text(
+                                                when {
+                                                    imageMode && pendingImage != null -> "Tulis cara mengedit foto, mis. “jadikan karikatur”..."
+                                                    imageMode -> "Deskripsikan gambar yang ingin dibuat..."
+                                                    pendingImage != null -> "Tanya soal foto, atau minta diedit (mis. “ganti latar jadi pantai”)..."
+                                                    state.studyDocName != null -> "Tanyakan isi file, mis. “hidrokel”, atau ketik “koreksi”..."
+                                                    else -> "Tanya LN AI"
+                                                },
+                                                color = colors.textSecondary,
+                                                style = MaterialTheme.typography.bodyLarge
+                                            )
+                                        }
+                                        inner()
                                     }
-                                )
-                            },
-                            minLines = 1,
-                            maxLines = 8,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                disabledIndicatorColor = Color.Transparent
+                                }
                             )
-                        )
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box {
-                                IconButton(
-                                    onClick = { attachMenuOpen = true },
-                                    enabled = !state.isSending,
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = "Lampirkan", tint = colors.textSecondary)
-                                }
-                                DropdownMenu(expanded = attachMenuOpen, onDismissRequest = { attachMenuOpen = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Foto") },
-                                        leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                                        onClick = {
-                                            attachMenuOpen = false
-                                            imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("File (PDF, Word, Excel, dll)") },
-                                        leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
-                                        onClick = {
-                                            attachMenuOpen = false
-                                            proofreadAfterPick = false
-                                            filePicker.launch(arrayOf("*/*"))
-                                        }
-                                    )
-                                }
-                            }
-                            // Chip bisa digeser ke samping supaya tombol mic/kirim di kanan selalu utuh dan sejajar.
                             Row(
-                                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                                Modifier.align(if (expanded) Alignment.BottomStart else Alignment.CenterStart),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                            Row(
-                                Modifier.clip(RoundedCornerShape(50))
-                                    .background(if (imageMode) colors.primaryStart else Color.Transparent)
-                                    .border(1.dp, if (imageMode) Color.Transparent else colors.outline, RoundedCornerShape(50))
-                                    .clickable(enabled = !state.isSending) { imageMode = !imageMode }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = if (imageMode) Color.White else colors.textSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    if (pendingImage != null) "  Edit gambar" else "  Buat gambar",
-                                    color = if (imageMode) Color.White else colors.textSecondary,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                            // Pemilih model AI, tepat di sebelah "Buat gambar". Berlaku untuk jawaban chat.
-                            Box(Modifier.padding(start = 8.dp)) {
-                                val currentModel = state.models.firstOrNull { it.id == state.selectedModel } ?: state.models.first()
-                                Row(
-                                    Modifier.clip(RoundedCornerShape(50))
-                                        .border(1.dp, colors.outline, RoundedCornerShape(50))
-                                        .clickable(enabled = !state.isSending) { modelMenuOpen = true }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                                        .alpha(if (imageMode) 0.5f else 1f),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.Memory, contentDescription = "Pilih model AI", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                                    Text(
-                                        " ${currentModel.label}",
-                                        color = colors.textSecondary,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 150.dp)
-                                    )
-                                    Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                                }
-                                DropdownMenu(expanded = modelMenuOpen, onDismissRequest = { modelMenuOpen = false }) {
-                                    state.models.forEach { model ->
+                                Box {
+                                    IconButton(
+                                        onClick = { attachMenuOpen = true },
+                                        enabled = !state.isSending,
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "Lampirkan", tint = colors.textPrimary)
+                                    }
+                                    DropdownMenu(expanded = attachMenuOpen, onDismissRequest = { attachMenuOpen = false }) {
                                         DropdownMenuItem(
-                                            text = {
-                                                Column {
-                                                    Text(model.label, style = MaterialTheme.typography.bodyLarge)
-                                                    if (model.note.isNotBlank()) {
-                                                        Text(model.note, color = colors.textSecondary, style = MaterialTheme.typography.labelSmall)
-                                                    }
-                                                }
-                                            },
-                                            trailingIcon = {
-                                                if (model.id == state.selectedModel) {
-                                                    Icon(Icons.Rounded.Check, contentDescription = "Dipilih", tint = colors.primaryStart)
-                                                }
-                                            },
-                                            onClick = { viewModel.selectModel(model.id); modelMenuOpen = false }
+                                            text = { Text("Foto") },
+                                            leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                                            onClick = {
+                                                attachMenuOpen = false
+                                                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("File (PDF, Word, Excel, ZIP, dll)") },
+                                            leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                                            onClick = {
+                                                attachMenuOpen = false
+                                                proofreadAfterPick = false
+                                                filePicker.launch(arrayOf("*/*"))
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Buat gambar") },
+                                            leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                                            onClick = {
+                                                attachMenuOpen = false
+                                                imageMode = true
+                                            }
                                         )
                                     }
                                 }
+                                if (imageMode) {
+                                    Row(
+                                        Modifier.clip(RoundedCornerShape(50))
+                                            .background(colors.primaryStart)
+                                            .clickable(enabled = !state.isSending) { imageMode = false }
+                                            .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            if (pendingImage != null) "  Edit gambar" else "  Buat gambar",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Icon(Icons.Rounded.Close, contentDescription = "Matikan mode gambar", tint = Color.White, modifier = Modifier.padding(start = 4.dp).size(14.dp))
+                                    }
+                                }
                             }
-                            }
-                            val canSendNow = prompt.isNotBlank() || pendingImage != null
-                            val showStop = state.isSending
-                            val showMic = !showStop && !canSendNow && !imageMode
-                            val enabledAction = showStop || showMic || canSendNow
-                            IconButton(
-                                onClick = {
-                                    when {
-                                        showStop -> viewModel.stopGenerating()
-                                        showMic -> openVoiceMode()
-                                        imageMode -> { viewModel.generateImage(prompt, pendingImage); prompt = ""; pendingImage = null }
-                                        else -> {
-                                            viewModel.sendMessage(prompt, pendingImage)
-                                            prompt = ""; pendingImage = null
+                            Row(
+                                Modifier.align(if (expanded) Alignment.BottomEnd else Alignment.CenterEnd),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (expanded) {
+                                    Box {
+                                        val currentModel = state.models.firstOrNull { it.id == state.selectedModel } ?: state.models.first()
+                                        Row(
+                                            Modifier.clip(RoundedCornerShape(50))
+                                                .clickable(enabled = !state.isSending) { modelMenuOpen = true }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                                .alpha(if (imageMode) 0.5f else 1f),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                currentModel.label,
+                                                color = colors.textSecondary,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 130.dp)
+                                            )
+                                            Icon(Icons.Rounded.ExpandMore, contentDescription = "Pilih model AI", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                        }
+                                        DropdownMenu(expanded = modelMenuOpen, onDismissRequest = { modelMenuOpen = false }) {
+                                            state.models.forEach { model ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Column {
+                                                            Text(model.label, style = MaterialTheme.typography.bodyLarge)
+                                                            if (model.note.isNotBlank()) {
+                                                                Text(model.note, color = colors.textSecondary, style = MaterialTheme.typography.labelSmall)
+                                                            }
+                                                        }
+                                                    },
+                                                    trailingIcon = {
+                                                        if (model.id == state.selectedModel) {
+                                                            Icon(Icons.Rounded.Check, contentDescription = "Dipilih", tint = colors.primaryStart)
+                                                        }
+                                                    },
+                                                    onClick = { viewModel.selectModel(model.id); modelMenuOpen = false }
+                                                )
+                                            }
                                         }
                                     }
-                                },
-                                enabled = enabledAction,
-                                modifier = Modifier.padding(start = 6.dp).size(46.dp).clip(CircleShape).background(
-                                    if (enabledAction) Brush.linearGradient(listOf(colors.primaryEnd, colors.primaryStart))
-                                    else Brush.linearGradient(listOf(colors.primaryStart.copy(alpha = 0.4f), colors.primaryStart.copy(alpha = 0.4f)))
-                                )
-                            ) {
-                                when {
-                                    showStop -> Icon(Icons.Rounded.Stop, contentDescription = "Hentikan", tint = Color.White)
-                                    showMic -> Icon(Icons.Rounded.Mic, contentDescription = "Mode suara", tint = Color.White)
-                                    else -> Icon(Icons.Rounded.ArrowUpward, contentDescription = "Kirim", tint = Color.White)
+                                } else {
+                                    IconButton(onClick = { startMic() }, modifier = Modifier.size(40.dp)) {
+                                        Icon(Icons.Rounded.Mic, contentDescription = "Ketik dengan suara", tint = colors.textPrimary)
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        when {
+                                            showStop -> viewModel.stopGenerating()
+                                            showMic -> openVoiceMode()
+                                            imageMode -> { viewModel.generateImage(prompt, pendingImage); prompt = ""; pendingImage = null }
+                                            else -> {
+                                                viewModel.sendMessage(prompt, pendingImage)
+                                                prompt = ""; pendingImage = null
+                                            }
+                                        }
+                                    },
+                                    enabled = enabledAction,
+                                    modifier = Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape).background(
+                                        if (enabledAction) Brush.linearGradient(listOf(colors.primaryEnd, colors.primaryStart))
+                                        else Brush.linearGradient(listOf(colors.primaryStart.copy(alpha = 0.4f), colors.primaryStart.copy(alpha = 0.4f)))
+                                    )
+                                ) {
+                                    when {
+                                        showStop -> Icon(Icons.Rounded.Stop, contentDescription = "Hentikan", tint = Color.White)
+                                        showMic -> Icon(Icons.Rounded.GraphicEq, contentDescription = "Mode suara", tint = Color.White)
+                                        else -> Icon(Icons.Rounded.ArrowUpward, contentDescription = "Kirim", tint = Color.White)
+                                    }
                                 }
                             }
                         }

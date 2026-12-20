@@ -9,7 +9,7 @@ import java.io.File
 import java.util.zip.ZipFile
 
 /** Teks hasil baca satu file. [info] ringkasan untuk label di aplikasi, mis. "12 halaman", "8 slide", "3 lembar" (boleh kosong). */
-data class DocContent(val text: String, val info: String)
+data class DocContent(val text: String, val info: String, val index: String = "")
 
 /**
  * Pembaca file untuk lampiran LN AI: PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx),
@@ -20,11 +20,29 @@ object DocTools {
     private const val MAX_ENTRY_BYTES = 60L * 1024 * 1024
     private const val ROWS_PER_BLOCK = 25
     private const val MAX_ROWS_PER_SHEET = 20_000
+    private const val ZIP_MAX_ENTRIES = 5_000
+    private const val ZIP_MAX_FILE_BYTES = 400_000
+    private const val ZIP_MAX_TOTAL_BYTES = 60L * 1024 * 1024
+    private const val ZIP_BLOCK_CHARS = 1_800
+    private const val ZIP_INDEX_MAX = 120
+    private val ZIP_SKIP_DIRS = setOf(
+        ".git", "node_modules", "build", ".gradle", ".idea", "__MACOSX", "__pycache__", ".venv", "venv", ".dart_tool", "Pods"
+    )
+    private val ZIP_SKIP_NAMES = setOf(
+        ".ds_store", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "gradlew", "gradlew.bat", "thumbs.db"
+    )
+    private val ZIP_SECRET_EXT = setOf("pem", "key", "p12", "pfx", "jks", "keystore")
+    private val ZIP_BINARY_EXT = setOf(
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "heic", "mp3", "mp4", "mkv", "avi", "mov", "wav", "ogg", "m4a",
+        "zip", "jar", "apk", "aab", "so", "dll", "exe", "class", "dex", "ttf", "otf", "woff", "woff2",
+        "pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "db", "sqlite", "bin", "7z", "rar", "gz", "tar"
+    )
 
     private val TEXT_EXT = setOf(
         "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "log", "ini", "yaml", "yml", "toml",
         "srt", "vtt", "tex", "sql", "sh", "bat", "css", "js", "ts", "jsx", "tsx", "kt", "kts", "java", "py", "c", "h",
-        "cpp", "hpp", "cs", "go", "rs", "php", "rb", "swift", "dart", "lua", "r", "gradle", "properties", "env", "conf"
+        "cpp", "hpp", "cs", "go", "rs", "php", "rb", "swift", "dart", "lua", "r", "gradle", "properties", "env", "conf",
+        "vue", "svelte", "scss", "less", "ps1", "proto", "cmake", "aidl", "cfg", "gitignore", "scala", "groovy", "ex", "exs", "hs", "jl", "cshtml"
     )
     private val TEXT_MIME = setOf("application/json", "application/xml", "application/javascript", "application/x-sh", "application/sql")
 
@@ -46,6 +64,15 @@ object DocTools {
             ext == "pptx" || ext == "pptm" -> withZip(context, uri) { pptxText(it) }
             ext == "xlsx" || ext == "xlsm" -> withZip(context, uri) { xlsxText(it) }
             ext == "odt" || ext == "ods" || ext == "odp" -> withZip(context, uri) { odfText(it, ext) }
+            ext == "zip" || mime == "application/zip" || mime == "application/x-zip-compressed" -> {
+                val z = withZip(context, uri) { zipText(it) }
+                var zt = z.text
+                if (zt.length > PdfTools.STUDY_MAX_CHARS) {
+                    val cut = zt.lastIndexOf("\n\n", PdfTools.STUDY_MAX_CHARS).takeIf { it > 0 } ?: PdfTools.STUDY_MAX_CHARS
+                    zt = zt.substring(0, cut)
+                }
+                return DocContent(zt, z.info, z.index)
+            }
             ext == "doc" || ext == "xls" || ext == "ppt" ->
                 throw PdfTextException("Format .$ext versi lama belum bisa dibaca. Simpan ulang sebagai .${ext}x atau PDF, lalu lampirkan lagi.")
             ext == "rtf" -> DocContent(rtfText(readAll(context, uri)), "")
@@ -178,6 +205,104 @@ object DocTools {
         } catch (e: Exception) {
             throw PdfTextException("Isi file tidak dapat dibaca. File mungkin rusak.")
         }
+    }
+
+    // ---------- ZIP (kode & teks) ----------
+    private fun hasNul(bytes: ByteArray): Boolean {
+        val n = minOf(bytes.size, 4096)
+        for (i in 0 until n) if (bytes[i] == 0.toByte()) return true
+        return false
+    }
+
+    private fun zipSkipReason(path: String): Int {
+        // 0 = dibaca, 1 = dilewati biasa (folder build, lock, dll), 2 = dilewati karena mungkin rahasia
+        val parts = path.split('/')
+        val name = parts.last()
+        val lower = name.lowercase()
+        if (parts.dropLast(1).any { it in ZIP_SKIP_DIRS }) return 1
+        if (lower in ZIP_SKIP_NAMES || lower.endsWith(".min.js") || lower.endsWith(".min.css")) return 1
+        if (lower.startsWith(".env") || lower == "local.properties" || extension(lower) in ZIP_SECRET_EXT) return 2
+        return 0
+    }
+
+    private fun zipLooksText(name: String, bytes: ByteArray): Boolean {
+        val ext = extension(name)
+        if (ext in ZIP_BINARY_EXT || hasNul(bytes)) return false
+        return true
+    }
+
+    private fun readLimited(zip: ZipFile, entry: java.util.zip.ZipEntry): ByteArray? {
+        if (entry.size > ZIP_MAX_FILE_BYTES) return null
+        zip.getInputStream(entry).use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > ZIP_MAX_FILE_BYTES) return null
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
+    }
+
+    /**
+     * Baca semua file teks/kode di dalam zip. Tiap file dipotong jadi blok ±[ZIP_BLOCK_CHARS] karakter yang
+     * masing-masing diawali "[path]" supaya potongan yang dipilih per pertanyaan tetap jelas asal filenya.
+     * Isi zip TIDAK diekstrak ke penyimpanan; file biner, folder build, dan file rahasia (.env, kunci) dilewati.
+     */
+    private fun zipText(zip: ZipFile): DocContent {
+        val sb = StringBuilder()
+        val paths = mutableListOf<String>()
+        var skipped = 0
+        var secrets = 0
+        var scanned = 0
+        var totalBytes = 0L
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            val e = entries.nextElement()
+            if (e.isDirectory) continue
+            scanned++
+            val path = e.name.replace('\\', '/').removePrefix("./").trimStart('/')
+            if (scanned > ZIP_MAX_ENTRIES || totalBytes > ZIP_MAX_TOTAL_BYTES || sb.length >= PdfTools.STUDY_MAX_CHARS) { skipped++; continue }
+            when (zipSkipReason(path)) {
+                1 -> { skipped++; continue }
+                2 -> { secrets++; continue }
+            }
+            val bytes = try { readLimited(zip, e) } catch (ex: Exception) { null }
+            if (bytes == null) { skipped++; continue }
+            totalBytes += bytes.size
+            if (!zipLooksText(path.substringAfterLast('/'), bytes)) { skipped++; continue }
+            val rows = decode(bytes).replace("\r\n", "\n").replace('\r', '\n').split("\n").filter { it.isNotBlank() }.map { it.trimEnd() }
+            if (rows.isEmpty()) continue
+            if (bytes.size > 20_000 && bytes.size / rows.size > 300) { skipped++; continue }
+            val blocks = mutableListOf<String>()
+            val cur = StringBuilder()
+            for (row in rows) {
+                val line = if (row.length > 1_500) row.take(1_500) + "…" else row
+                if (cur.isNotEmpty() && cur.length + line.length + 1 > ZIP_BLOCK_CHARS) { blocks += cur.toString(); cur.clear() }
+                if (cur.isNotEmpty()) cur.append('\n')
+                cur.append(line)
+            }
+            if (cur.isNotEmpty()) blocks += cur.toString()
+            blocks.forEachIndexed { i, block ->
+                sb.append('[').append(path).append(']')
+                if (blocks.size > 1) sb.append(" bagian ").append(i + 1).append('/').append(blocks.size)
+                sb.append('\n').append(block).append("\n\n")
+            }
+            paths += path
+        }
+        if (paths.isEmpty()) {
+            throw PdfTextException("Tidak ada file teks atau kode yang bisa dibaca di zip ini. Zip yang dikunci kata sandi juga belum didukung.")
+        }
+        val idx = StringBuilder("Daftar file teks di dalam zip (${paths.size} file):")
+        paths.take(ZIP_INDEX_MAX).forEach { idx.append("\n- ").append(it) }
+        if (paths.size > ZIP_INDEX_MAX) idx.append("\n(+${paths.size - ZIP_INDEX_MAX} file lain)")
+        if (skipped > 0) idx.append("\nDilewati: $skipped file (gambar/biner, folder build, atau terlalu besar).")
+        if (secrets > 0) idx.append("\nFile rahasia ($secrets file, mis. .env atau kunci) sengaja tidak dibaca.")
+        return DocContent(sb.toString(), "${paths.size} file", idx.toString())
     }
 
     // ---------- Word (.docx) ----------
