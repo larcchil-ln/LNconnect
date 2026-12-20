@@ -125,9 +125,14 @@ export function extractLocation(text: string): string | null {
   return null;
 }
 
+// Pertanyaan tentang LN AI sendiri ("kau sekarang pakai model apa") tidak perlu pencarian web:
+// hasil web justru membuat model salah mengaku sebagai produk lain.
+const SELF_ABOUT_RE = /\b(kamu|kau|anda|lu|lo|km)\b[^.?!]{0,40}\b(model|versi|siapa|ai apa|pakai apa|memakai apa|menggunakan apa|dibuat oleh|buatan)\b/i;
+
 export function detectIntent(text: string): LiveIntent {
   const t = text.trim();
   if (!t) return null;
+  if (SELF_ABOUT_RE.test(t)) return null;
   if (WEATHER_RE.test(t)) return { kind: "weather", location: extractLocation(t) };
   if (MOVIES_RE.test(t) && !SERIES_RE.test(t)) return { kind: "movies" };
   if (CONTENT_RE.test(t) && (PROVIDER_RE.test(t) || SERIES_RE.test(t) || /\bdrakor\b/i.test(t))) {
