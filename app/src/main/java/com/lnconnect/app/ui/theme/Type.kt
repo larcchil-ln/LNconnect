@@ -18,6 +18,14 @@ private fun variableFamily(resId: Int) = FontFamily(
 )
 
 val DisplayFamily = variableFamily(R.font.montserrat)
+
+/** Poppins untuk nama (daftar chat, header, dan ruang chat): bulat, lapang, mudah dibaca. */
+val PoppinsFamily = FontFamily(
+    Font(R.font.poppins_regular, FontWeight.Normal),
+    Font(R.font.poppins_medium, FontWeight.Medium),
+    Font(R.font.poppins_bold, FontWeight.SemiBold),
+    Font(R.font.poppins_bold, FontWeight.Bold)
+)
 val BodyFamily = variableFamily(R.font.dm_sans)
 
 val AppTypography = Typography(

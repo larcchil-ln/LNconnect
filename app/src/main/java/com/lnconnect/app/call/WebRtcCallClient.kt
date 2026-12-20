@@ -119,6 +119,18 @@ class WebRtcCallClient @Inject constructor(
         return eglBase?.eglBaseContext
     }
 
+    private class CaptureProfile(val width: Int, val height: Int, val fps: Int, val maxBitrate: Int)
+
+    /** HP kelas bawah memakai 360p/24fps supaya encoder & jaringan tidak tersendat. */
+    private val profile: CaptureProfile by lazy {
+        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val lowEnd = am?.isLowRamDevice == true ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
+            Runtime.getRuntime().availableProcessors() <= 4
+        if (lowEnd) CaptureProfile(640, 360, 24, 800_000)
+        else CaptureProfile(960, 540, 30, 1_500_000)
+    }
+
     @Synchronized
     private fun ensureFactory() {
         if (initialized && factory != null && eglBase != null) return
@@ -163,7 +175,7 @@ class WebRtcCallClient @Inject constructor(
         cachedTrack = null
         cachedFor = null
 
-        val encoderFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, true, true)
+        val encoderFactory = DefaultVideoEncoderFactory(egl.eglBaseContext, false, false)
         val decoderFactory = DefaultVideoDecoderFactory(egl.eglBaseContext)
 
         factory = PeerConnectionFactory.builder()
@@ -385,7 +397,7 @@ class WebRtcCallClient @Inject constructor(
         effectsProcessor = processor
         vSource.setVideoProcessor(processor)
         capturer.initialize(sth, context, vSource.capturerObserver)
-        runCatching { capturer.startCapture(CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_FPS) }
+        runCatching { capturer.startCapture(profile.width, profile.height, profile.fps) }
 
         val vTrack = pcFactory.createVideoTrack("LN_VIDEO_0", vSource).apply {
             setEnabled(true)
@@ -409,9 +421,11 @@ class WebRtcCallClient @Inject constructor(
             val params = sender.parameters
             params.degradationPreference = RtpParameters.DegradationPreference.BALANCED
             params.encodings.forEach {
-                it.maxBitrateBps = 2_500_000
-                it.minBitrateBps = 300_000
-                it.maxFramerate = CAPTURE_FPS
+                it.maxBitrateBps = profile.maxBitrate
+                // Batas bawah rendah: bitrate minimum tinggi memaksa kirim lebih dari kapasitas
+                // jaringan lalu video membeku.
+                it.minBitrateBps = 100_000
+                it.maxFramerate = profile.fps
             }
             sender.parameters = params
         }
@@ -555,7 +569,7 @@ class WebRtcCallClient @Inject constructor(
         }
         localVideoTrackInternal?.setEnabled(enabled)
         if (enabled) {
-            runCatching { videoCapturer?.startCapture(CAPTURE_WIDTH, CAPTURE_HEIGHT, CAPTURE_FPS) }
+            runCatching { videoCapturer?.startCapture(profile.width, profile.height, profile.fps) }
         } else {
             runCatching { videoCapturer?.stopCapture() }
         }

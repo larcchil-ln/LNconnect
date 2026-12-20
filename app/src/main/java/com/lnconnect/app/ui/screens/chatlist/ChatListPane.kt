@@ -326,7 +326,10 @@ fun ChatListPane(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = chat.title.trim().substringBefore(" "),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = com.lnconnect.app.ui.theme.PoppinsFamily,
+                                fontSize = 11.sp
+                            ),
                             color = colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -947,8 +950,12 @@ private fun SwipeableChatRow(
                     ) {
                         Text(
                             text = chat.title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, lineHeight = 24.sp),
-                            fontWeight = if (chat.unreadCount > 0) FontWeight.ExtraBold else FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = com.lnconnect.app.ui.theme.PoppinsFamily,
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp
+                            ),
+                            fontWeight = if (chat.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold,
                             color = colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

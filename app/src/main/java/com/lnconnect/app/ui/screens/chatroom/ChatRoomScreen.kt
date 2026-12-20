@@ -515,7 +515,12 @@ fun ChatRoomScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                             Text(
                                                 text = chat?.title ?: "Memuat...",
-                                                style = MaterialTheme.typography.titleMedium,
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontFamily = com.lnconnect.app.ui.theme.PoppinsFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 16.sp,
+                                                    lineHeight = 22.sp
+                                                ),
                                                 color = colors.textPrimary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,

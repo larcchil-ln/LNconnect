@@ -47,7 +47,7 @@ private class TextureVideoView(context: Context, egl: EglBase.Context) :
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         val done = CountDownLatch(1)
         renderer.releaseEglSurface { done.countDown() }
-        runCatching { done.await(500, TimeUnit.MILLISECONDS) }
+        runCatching { done.await(150, TimeUnit.MILLISECONDS) }
         return true
     }
 

@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -205,6 +206,22 @@ fun CallOverlay(
             callManager.setMinimizedInApp(true)
         }
 
+        // Layar call harus solid & memblokir sentuhan: tanpa ini ketukan di area kosong
+        // tembus ke halaman di bawahnya (NavHost). Tombol di dalam tetap menerima klik
+        // karena anak diproses lebih dulu; sisanya dikonsumsi di sini.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF051815))
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        }
+                    }
+                }
+        ) {
         if (call.phase == CallPhase.RINGING_INCOMING) {
             IncomingCallScreen(
                 call = call,
@@ -260,6 +277,7 @@ fun CallOverlay(
                     callManager.endActiveCall()
                 }
             )
+        }
         }
     }
 }
