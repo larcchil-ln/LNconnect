@@ -60,6 +60,8 @@ object LnAiRich {
         data class Widget(val html: String, val complete: Boolean) : Part
         /** Kartu informasi native (ln-card): [json] mentah dari model, [complete] false bila masih ditulis/terpotong. */
         data class Card(val json: String, val complete: Boolean) : Part
+        /** File yang dibuat LN AI (blok ````ln-file nama.ext ... ````): [name] nama file, [content] isi mentah (teks/markdown/CSV). */
+        data class File(val name: String, val content: String, val complete: Boolean) : Part
     }
 
     /** Batas ukuran kode widget; yang lebih besar dianggap tidak valid. */
@@ -72,7 +74,27 @@ object LnAiRich {
     fun looksLikeHtml(body: String): Boolean =
         Regex("<\\s*(div|svg|canvas|style|script|p|span|button|input|b|h[1-6])\\b", RegexOption.IGNORE_CASE).containsMatchIn(body)
 
+    /** Pagar 3 atau lebih tanda ` lalu "ln-file nama.ext"; penutupnya harus pagar yang sama panjang. */
+    private val fileFence = Regex("""(`{3,})ln-file[ \t]+([^\r\n]+?)[ \t]*\r?\n([\s\S]*?)(\r?\n\1(?!`)|\z)""", RegexOption.IGNORE_CASE)
+
+    private fun cleanFileName(raw: String): String =
+        raw.trim().removePrefix("nama=").removePrefix("name=").removePrefix("file=").trim().trim('"', '\'', '`', '*')
+
     fun parse(content: String): List<Part> {
+        val parts = mutableListOf<Part>()
+        var last = 0
+        for (m in fileFence.findAll(content)) {
+            parts += parseWidgets(content.substring(last, m.range.first))
+            val name = cleanFileName(m.groupValues[2])
+            val body = m.groupValues[3].trim('\n', '\r')
+            parts += Part.File(name, body, complete = m.groupValues[4].isNotEmpty() && body.isNotBlank())
+            last = m.range.last + 1
+        }
+        parts += parseWidgets(content.substring(last))
+        return parts
+    }
+
+    private fun parseWidgets(content: String): List<Part> {
         val parts = mutableListOf<Part>()
         var last = 0
         for (m in fence.findAll(content)) {
@@ -96,7 +118,11 @@ object LnAiRich {
 }
 
 @Composable
-fun LnAiRichContent(content: String) {
+fun LnAiRichContent(
+    content: String,
+    onSaveFile: ((name: String, content: String) -> Unit)? = null,
+    onShareFile: ((name: String, content: String) -> Unit)? = null
+) {
     val parts = remember(content) { LnAiRich.parse(content) }
     val colors = LNTheme.colors
     // Seluruh teks jawaban (paragraf, daftar, kartu) bisa ditahan lama lalu dipilih / disalin.
@@ -105,6 +131,7 @@ fun LnAiRichContent(content: String) {
         parts.forEach { part ->
             when (part) {
                 is LnAiRich.Part.Text -> MarkdownText(part.text)
+                is LnAiRich.Part.File -> LnAiFileCard(part.name, part.content, onSaveFile, onShareFile)
                 is LnAiRich.Part.Card ->
                     if (part.complete) LnAiInfoCardView(part.json) else LnAiInfoCardSkeleton()
                 is LnAiRich.Part.Widget ->

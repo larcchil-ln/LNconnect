@@ -22,6 +22,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import com.lnconnect.app.data.media.MediaHelper
 import com.lnconnect.app.data.media.DocTools
+import com.lnconnect.app.data.media.AiFileBuilder
+import com.lnconnect.app.data.media.AiFileKinds
 import com.lnconnect.app.data.media.PdfTools
 import com.lnconnect.app.data.repo.ProofreadHttpException
 import com.lnconnect.app.data.repo.AiRepository
@@ -59,8 +61,10 @@ data class LnAiQuote(val role: String, val text: String)
 private val streamWidgetFence = Regex("```ln-(widget|card)[\\s\\S]*?(```|\\z)", RegexOption.IGNORE_CASE)
 
 /** Teks yang aman ditampilkan saat jawaban masih mengalir: kode animasi/kartu diganti penanda agar tidak muncul mentah. */
+private val streamFileFence = Regex("""(`{3,})ln-file[^\r\n]*[\s\S]*?(\r?\n\1(?!`)|\z)""", RegexOption.IGNORE_CASE)
+
 fun lnAiStreamingDisplay(text: String): String =
-    text.replace(streamWidgetFence) { m ->
+    text.replace(streamFileFence, "\n\n📄 _Menyiapkan file..._\n\n").replace(streamWidgetFence) { m ->
         if (m.groupValues[1].equals("card", ignoreCase = true)) "\n\n🃏 _Menyiapkan kartu..._\n\n"
         else "\n\n🎬 _Menyiapkan animasi interaktif..._\n\n"
     }.trim()
@@ -843,16 +847,16 @@ class LnAiViewModel @Inject constructor(
         viewModelScope.launch { repository.appendTurn(conversationId, userText, "$summary\n\n$corrected") }
     }
 
-    /** Simpan teks hasil koreksi sebagai PDF baru ke [uri] pilihan user. */
-    fun savePdf(uri: Uri, title: String, text: String) {
+    /** Simpan teks sebagai PDF baru ke [uri] pilihan user. [markdown] true untuk jawaban AI (judul, tebal, daftar dirapikan). */
+    fun savePdf(uri: Uri, title: String, text: String, markdown: Boolean = false) {
         viewModelScope.launch {
             runCatching {
                 withContext(Dispatchers.IO) {
                     val out = context.contentResolver.openOutputStream(uri) ?: error("Tidak bisa menulis file.")
-                    out.use { PdfTools.writePdf(it, title, text) }
+                    out.use { PdfTools.writePdf(it, title, text, markdown) }
                 }
             }.onSuccess {
-                _uiState.value = _uiState.value.copy(notice = "PDF hasil koreksi tersimpan")
+                _uiState.value = _uiState.value.copy(notice = if (markdown) "PDF tersimpan" else "PDF hasil koreksi tersimpan")
             }.onFailure { error ->
                 _uiState.value = _uiState.value.copy(notice = error.message ?: "Gagal menyimpan PDF.")
             }
@@ -974,6 +978,53 @@ class LnAiViewModel @Inject constructor(
             }.getOrNull()
             val ok = file != null && mediaHelper.shareFiles(listOf(file), listOf("application/pdf"))
             if (!ok) _uiState.update { it.copy(notice = "Tidak bisa membagikan PDF.") }
+        }
+    }
+
+    /** Bagikan jawaban AI (markdown) sebagai file PDF lewat lembar Bagikan Android (WhatsApp, Drive, dll). */
+    fun shareAnswerPdf(title: String, markdown: String) {
+        viewModelScope.launch {
+            val file = runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "ai_share").apply { mkdirs() }
+                    File(dir, "${PdfTools.safeFileName(title)}.pdf").also { f -> f.outputStream().use { PdfTools.writePdf(it, title, markdown, markdown = true) } }
+                }
+            }.getOrNull()
+            val ok = file != null && mediaHelper.shareFiles(listOf(file), listOf("application/pdf"))
+            if (!ok) _uiState.update { it.copy(notice = "Tidak bisa membagikan PDF.") }
+        }
+    }
+
+    /** Simpan file buatan LN AI (PDF, Word, Excel, PowerPoint, teks/kode) ke [uri] pilihan user. */
+    fun saveGeneratedFile(uri: Uri, rawName: String, content: String) {
+        val name = AiFileKinds.sanitize(rawName)
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bytes = AiFileBuilder.build(name, content)
+                    val out = context.contentResolver.openOutputStream(uri) ?: error("Tidak bisa menulis file.")
+                    out.use { it.write(bytes) }
+                }
+            }.onSuccess {
+                _uiState.update { it.copy(notice = "File tersimpan") }
+            }.onFailure { error ->
+                _uiState.update { it.copy(notice = error.message ?: "Gagal menyimpan file.") }
+            }
+        }
+    }
+
+    /** Bagikan file buatan LN AI lewat lembar Bagikan Android (WhatsApp, Drive, email, dll). */
+    fun shareGeneratedFile(rawName: String, content: String) {
+        val name = AiFileKinds.sanitize(rawName)
+        viewModelScope.launch {
+            val file = runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "ai_share").apply { mkdirs() }
+                    File(dir, name).also { f -> f.writeBytes(AiFileBuilder.build(name, content)) }
+                }
+            }.getOrNull()
+            val ok = file != null && mediaHelper.shareFiles(listOf(file), listOf(AiFileKinds.mime(name)))
+            if (!ok) _uiState.update { it.copy(notice = "Tidak bisa membagikan file.") }
         }
     }
 

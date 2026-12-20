@@ -13,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.lnconnect.app.data.media.PdfTools
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
@@ -391,10 +392,19 @@ private fun LnAiScreenContent(
         }
     }
     var pendingExport by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // true bila yang disimpan adalah jawaban AI biasa (markdown), false untuk hasil koreksi dokumen.
+    var pendingExportMarkdown by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val pending = pendingExport
-        if (uri != null && pending != null) viewModel.savePdf(uri, pending.first, pending.second)
+        if (uri != null && pending != null) viewModel.savePdf(uri, pending.first, pending.second, pendingExportMarkdown)
         pendingExport = null
+    }
+    // File buatan LN AI (Word, Excel, PowerPoint, PDF, HTML, teks/kode): nama + isi yang menunggu dipilih lokasinya.
+    var pendingFile by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val fileExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        val pending = pendingFile
+        if (uri != null && pending != null) viewModel.saveGeneratedFile(uri, pending.first, pending.second)
+        pendingFile = null
     }
     LaunchedEffect(state.messages.size, state.isSending, state.error) {
         val total = listState.layoutInfo.totalItemsCount
@@ -692,7 +702,14 @@ private fun LnAiScreenContent(
                                     LnAiStepsSummary(message.steps)
                                     Spacer(Modifier.height(10.dp))
                                 }
-                                LnAiRichContent(message.content)
+                                LnAiRichContent(
+                                    message.content,
+                                    onSaveFile = { fileName, fileContent ->
+                                        pendingFile = fileName to fileContent
+                                        fileExportLauncher.launch(fileName)
+                                    },
+                                    onShareFile = { fileName, fileContent -> viewModel.shareGeneratedFile(fileName, fileContent) }
+                                )
                                 if (message.cards.isNotEmpty()) {
                                     Spacer(Modifier.height(10.dp))
                                     message.cards.forEach { card ->
@@ -713,6 +730,7 @@ private fun LnAiScreenContent(
                                     FlowRow {
                                         TextButton(onClick = {
                                             pendingExport = baseName to doc
+                                            pendingExportMarkdown = false
                                             exportLauncher.launch("${baseName}_dikoreksi.pdf")
                                         }) {
                                             Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
@@ -755,6 +773,49 @@ private fun LnAiScreenContent(
                                         }
                                     }
                                 }
+                                if (message.imagePath == null && message.docText == null && message.content.isNotBlank()) {
+                                    // Pengguna minta PDF di pesan sebelumnya -> tampilkan kartu PDF yang jelas di bawah jawaban.
+                                    val askedPdf = state.messages.getOrNull(index - 1)
+                                        ?.takeIf { it.role == "user" }?.content
+                                        ?.contains(Regex("\\b(pdf|\\.pdf)\\b", RegexOption.IGNORE_CASE)) == true
+                                    val answerMd = remember(message.content) { LnAiRich.plainText(message.content) }
+                                    val pdfTitle = remember(answerMd) { PdfTools.titleFromMarkdown(answerMd) }
+                                    val hasFileCard = remember(message.content) { LnAiRich.parse(message.content).any { it is LnAiRich.Part.File } }
+                                    if (askedPdf && !hasFileCard && !state.isSending) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Surface(
+                                            color = colors.primaryStart.copy(alpha = 0.10f),
+                                            shape = RoundedCornerShape(14.dp)
+                                        ) {
+                                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(22.dp))
+                                                    Text(
+                                                        "  $pdfTitle.pdf",
+                                                        color = colors.textPrimary,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                FlowRow {
+                                                    TextButton(onClick = {
+                                                        pendingExport = pdfTitle to answerMd
+                                                        pendingExportMarkdown = true
+                                                        exportLauncher.launch("${PdfTools.safeFileName(pdfTitle)}.pdf")
+                                                    }) {
+                                                        Icon(Icons.Rounded.Download, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                                        Text("  Simpan PDF", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                    TextButton(onClick = { viewModel.shareAnswerPdf(pdfTitle, answerMd) }) {
+                                                        Icon(Icons.Rounded.Share, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(18.dp))
+                                                        Text("  Kirim / Bagikan PDF", color = colors.primaryStart, fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 if (message.imagePath == null && message.docText == null) {
                                     val speaking = state.speakingIndex == index
                                     Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -780,6 +841,15 @@ private fun LnAiScreenContent(
                                         }
                                         IconButton(onClick = { viewModel.setReplyTarget(index) }, modifier = Modifier.size(34.dp)) {
                                             Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = "Balas", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val md = LnAiRich.plainText(message.content)
+                                                viewModel.shareAnswerPdf(PdfTools.titleFromMarkdown(md), md)
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Jadikan PDF", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                                         }
                                         IconButton(onClick = { viewModel.shareText(LnAiRich.plainText(message.content)) }, modifier = Modifier.size(34.dp)) {
                                             Icon(Icons.Rounded.Share, contentDescription = "Bagikan", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
