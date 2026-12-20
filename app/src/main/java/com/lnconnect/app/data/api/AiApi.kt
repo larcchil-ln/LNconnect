@@ -50,7 +50,10 @@ data class AiWeatherDayDto(
 @Serializable
 data class AiNewsItemDto(
     val title: String = "", val url: String = "", val source: String = "",
-    val date: String? = null, val snippet: String = ""
+    val date: String? = null, val snippet: String = "",
+    // Khusus kartu film (type "movies")
+    val poster: String? = null, val genres: String? = null, val runtime: Int? = null,
+    val rating: Double? = null, val release: String? = null, val overview: String? = null
 )
 /** Satu kartu visual: type "weather" memakai location/current/days; type "news" memakai title/items. */
 @Serializable

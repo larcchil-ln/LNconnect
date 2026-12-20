@@ -82,13 +82,21 @@ object LnInfoCardParser {
     val SUPPORTED = setOf("explain", "movie", "steps", "facts", "compare")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
+    private val LEADING_NUMBER = Regex("^\\s*(?:langkah\\s*)?\\d{1,2}\\s*[.):\\-–]\\s*", RegexOption.IGNORE_CASE)
+
+    /** Model kadang menulis "1. Judul" padahal kartu sudah memberi badge angka -> nomor tampil dobel. */
+    fun stripLeadingNumber(title: String): String = title.replace(LEADING_NUMBER, "")
+
     /** @return kartu valid, atau null bila JSON rusak / jenisnya tidak dikenal / isinya kosong. */
     fun parse(raw: String): LnInfoCard? {
         val card = runCatching { json.decodeFromString(LnInfoCard.serializer(), raw.trim()) }.getOrNull() ?: return null
         val type = card.type.trim().lowercase()
         if (type !in SUPPORTED) return null
         val cleanTabs = card.tabs.filter { it.text.isNotBlank() }.take(4)
-        val cleanItems = card.items.filter { it.title.isNotBlank() || it.text.isNotBlank() }.take(8)
+        val cleanItems = card.items
+            .map { it.copy(title = stripLeadingNumber(it.title).trim(), text = it.text.trim()) }
+            .filter { it.title.isNotBlank() || it.text.isNotBlank() }
+            .take(8)
         val hasContent = if (type == "explain") cleanTabs.isNotEmpty() else cleanItems.isNotEmpty()
         if (!hasContent) return null
         return card.copy(type = type, tabs = cleanTabs, items = cleanItems)

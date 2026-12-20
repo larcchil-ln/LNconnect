@@ -5,6 +5,8 @@
 export interface LiveEnv {
   RATE_LIMIT_KV: KVNamespace;
   TAVILY_API_KEY?: string;
+  /** API key / token TMDB (opsional) untuk kartu film bioskop dengan poster. */
+  TMDB_API_KEY?: string;
 }
 
 /** Data kartu visual yang dikirim ke aplikasi (dirender native di layar LN AI). */
@@ -19,7 +21,12 @@ export interface NewsCardData {
   title: string;
   items: { title: string; url: string; source: string; date: string | null; snippet: string }[];
 }
-export type LiveCard = WeatherCardData | NewsCardData;
+export interface MovieCardData {
+  type: "movies";
+  title: string;
+  items: { title: string; poster: string | null; genres: string; runtime: number | null; rating: number | null; release: string | null; overview: string }[];
+}
+export type LiveCard = WeatherCardData | NewsCardData | MovieCardData;
 
 export interface LiveContext {
   /** Blok teks untuk disisipkan ke pesan pengguna sebelum dikirim ke model. */
@@ -32,6 +39,8 @@ export interface LiveContext {
 
 export type LiveIntent =
   | { kind: "weather"; location: string | null }
+  | { kind: "movies" }
+  | { kind: "streaming"; provider: string | null; tv: boolean; korean: boolean }
   | { kind: "search"; news: boolean; query: string }
   | null;
 
@@ -42,6 +51,16 @@ const SEARCH_CACHE_SEC = 300; // 5 menit
 // ---------- Deteksi maksud ----------
 const WEATHER_RE = /\b(cuaca|weather|prakiraan|ramalan cuaca|suhu udara|hujan tidak|hujan (?:gak|nggak|ga|kah)|akan hujan|bakal hujan|turun hujan|gerimis|payung|forecast)\b/i;
 const NEWS_RE = /\b(berita|news|headline|kabar terbaru|kabar terkini)\b/i;
+// Film yang sedang tayang di bioskop ("film/moviw yg lagi tayang di bioskop indo hari ini").
+const MOVIES_RE = /\b(?:bioskop|cinema|xxi|cgv|(?:film|movie|moviw|movi)\b.*\b(?:tayang|rilis|playing)|(?:tayang|playing)\b.*\b(?:film|movie|moviw|movi))/i;
+const SERIES_RE = /\b(netflix|serial|series|drakor|disney\+?|hbo)\b/i;
+// Rekomendasi tontonan di platform streaming (Netflix, Disney+, Prime, Viu, Vidio, HBO...).
+const PROVIDER_RE = /\b(netflix|disney\+?|hotstar|prime\s*video|amazon\s*prime|prime|viu|vidio|hbo|max|apple\s*tv\+?|streaming|ott)\b/i;
+const CONTENT_RE = /\b(film|movie|moviw|movi|serial|series|drakor|drama|anime|tontonan|nonton|rekomendasi|rekomen)\b/i;
+const PROVIDER_NAMES: [RegExp, string][] = [
+  [/netflix/i, "netflix"], [/disney|hotstar/i, "disney"], [/prime|amazon/i, "prime video"],
+  [/viu/i, "viu"], [/vidio/i, "vidio"], [/hbo|\bmax\b/i, "max"], [/apple/i, "apple tv"]
+];
 const SEARCH_RE = new RegExp(
   "\\b(" +
     [
@@ -110,6 +129,11 @@ export function detectIntent(text: string): LiveIntent {
   const t = text.trim();
   if (!t) return null;
   if (WEATHER_RE.test(t)) return { kind: "weather", location: extractLocation(t) };
+  if (MOVIES_RE.test(t) && !SERIES_RE.test(t)) return { kind: "movies" };
+  if (CONTENT_RE.test(t) && (PROVIDER_RE.test(t) || SERIES_RE.test(t) || /\bdrakor\b/i.test(t))) {
+    const provider = PROVIDER_NAMES.find(([re]) => re.test(t))?.[1] ?? null;
+    return { kind: "streaming", provider, tv: /\b(serial|series|drakor|drama|anime)\b/i.test(t), korean: /\b(drakor|korea|korean)\b/i.test(t) };
+  }
   if (NEWS_RE.test(t)) return { kind: "search", news: true, query: t.slice(0, 200) };
   if (SEARCH_RE.test(t)) return { kind: "search", news: false, query: t.slice(0, 200) };
   return null;
@@ -337,6 +361,120 @@ async function getSearch(env: LiveEnv, query: string, news: boolean): Promise<Li
   return cached(env.RATE_LIMIT_KV, key, SEARCH_CACHE_SEC, () => loadSearch(env, query, news));
 }
 
+
+// ---------- Film bioskop (TMDB) ----------
+const MOVIES_CACHE_SEC = 3600; // 1 jam
+const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
+
+async function tmdb(env: LiveEnv, path: string, params: Record<string, string> = {}): Promise<any> {
+  const key = env.TMDB_API_KEY ?? "";
+  const bearer = key.length > 60; // token v4 (JWT) vs API key v3
+  const qs = new URLSearchParams({ language: "id-ID", ...params, ...(bearer ? {} : { api_key: key }) });
+  return fetchJson(`https://api.themoviedb.org/3${path}?${qs}`, bearer ? { headers: { Authorization: `Bearer ${key}` } } : undefined);
+}
+
+function formatRuntime(min: number | null): string {
+  if (!min) return "";
+  const h = Math.floor(min / 60), m = min % 60;
+  return h ? `${h} jam${m ? ` ${m} menit` : ""}` : `${m} menit`;
+}
+
+async function loadMovies(env: LiveEnv): Promise<LiveContext | null> {
+  const [list, genreList] = await Promise.all([
+    tmdb(env, "/movie/now_playing", { region: "ID", page: "1" }),
+    tmdb(env, "/genre/movie/list").catch(() => ({ genres: [] }))
+  ]);
+  const genreName = new Map<number, string>((genreList?.genres ?? []).map((g: any) => [g.id, String(g.name)]));
+  const top: any[] = (list?.results ?? []).filter((m: any) => m?.title).slice(0, 6);
+  if (!top.length) {
+    return { block: wrap("film", "TMDB", "Tidak ada daftar film yang ditemukan. Katakan terus terang; jangan menebak judul film."), sourceLine: "" };
+  }
+  const details = await Promise.all(top.map((m) => tmdb(env, `/movie/${m.id}`).catch(() => null)));
+  const items = top.map((m, i) => {
+    const d = details[i];
+    const genres = ((d?.genres as any[]) ?? (m.genre_ids ?? []).map((id: number) => ({ name: genreName.get(id) })))
+      .map((g: any) => g?.name).filter(Boolean).slice(0, 2).join(" / ");
+    const overview = clean(String(m.overview ?? ""), 400).split(/(?<=[.!?])\s/)[0] ?? "";
+    return {
+      title: clean(String(m.title), 80),
+      poster: m.poster_path ? `${TMDB_IMG}${m.poster_path}` : null,
+      genres,
+      runtime: typeof d?.runtime === "number" && d.runtime > 0 ? d.runtime : null,
+      rating: typeof m.vote_average === "number" && m.vote_count > 20 ? Math.round(m.vote_average * 10) / 10 : null,
+      release: m.release_date ? String(m.release_date) : null,
+      overview: clean(overview, 110)
+    };
+  });
+  const body = items.map((it, i) =>
+    `${i + 1}. ${it.title}${it.genres ? ` [${it.genres}]` : ""}${it.runtime ? ` - ${formatRuntime(it.runtime)}` : ""}${it.release ? ` - rilis ${it.release}` : ""}`
+  ).join("\n");
+  const note = "KARTU FILM (poster, genre, durasi, rating) SUDAH tampil otomatis di aplikasi. Tulis HANYA 1-2 kalimat pengantar yang hangat (sebut ini film yang sedang tayang di Indonesia berdasarkan TMDB), lalu tawarkan bantuan memilih sesuai genre/mood. JANGAN mengulang daftar film dan JANGAN membuat kartu ln-card film. Jadwal dan harga tiket per bioskop tidak ada di data ini: sarankan cek aplikasi XXI/CGV/Cinépolis.";
+  return {
+    block: wrap("film", "TMDB", `${note}\n${body}`),
+    sourceLine: "Sumber: TMDB",
+    card: { type: "movies", title: "Film yang lagi tayang di bioskop Indonesia", items }
+  };
+}
+
+async function getMovies(env: LiveEnv): Promise<LiveContext | null> {
+  if (!env.TMDB_API_KEY) return null;
+  return cached(env.RATE_LIMIT_KV, "live:m:id", MOVIES_CACHE_SEC, () => loadMovies(env));
+}
+
+
+// ---------- Tontonan di platform streaming (TMDB watch providers, wilayah Indonesia) ----------
+async function loadStreaming(env: LiveEnv, provider: string | null, tv: boolean, korean: boolean): Promise<LiveContext | null> {
+  const kind = tv ? "tv" : "movie";
+  let providerId: number | null = null;
+  let providerLabel = "";
+  if (provider) {
+    const provs = await tmdb(env, `/watch/providers/${kind}`, { watch_region: "ID" });
+    const hit = (provs?.results ?? []).find((p: any) => String(p.provider_name ?? "").toLowerCase().includes(provider));
+    if (hit) { providerId = hit.provider_id; providerLabel = String(hit.provider_name); }
+    else return null; // platform tidak dikenal TMDB di Indonesia -> pakai pencarian web
+  }
+  const [list, genreList] = await Promise.all([
+    tmdb(env, `/discover/${kind}`, {
+      watch_region: "ID", sort_by: "popularity.desc", page: "1", with_watch_monetization_types: "flatrate",
+      ...(providerId ? { with_watch_providers: String(providerId) } : {}),
+      ...(korean ? { with_original_language: "ko" } : {})
+    }),
+    tmdb(env, `/genre/${kind}/list`).catch(() => ({ genres: [] }))
+  ]);
+  const genreName = new Map<number, string>((genreList?.genres ?? []).map((g: any) => [g.id, String(g.name)]));
+  const top: any[] = (list?.results ?? []).filter((m: any) => m?.title || m?.name).slice(0, 6);
+  if (!top.length) {
+    return { block: wrap("tontonan", "TMDB", "Tidak ada daftar tontonan yang ditemukan. Katakan terus terang; jangan menebak judul."), sourceLine: "" };
+  }
+  const items = top.map((m) => {
+    const genres = (m.genre_ids ?? []).map((id: number) => genreName.get(id)).filter(Boolean).slice(0, 2).join(" / ");
+    const overview = clean(String(m.overview ?? ""), 400).split(/(?<=[.!?])\s/)[0] ?? "";
+    return {
+      title: clean(String(m.title ?? m.name), 80),
+      poster: m.poster_path ? `${TMDB_IMG}${m.poster_path}` : null,
+      genres,
+      runtime: null,
+      rating: typeof m.vote_average === "number" && m.vote_count > 20 ? Math.round(m.vote_average * 10) / 10 : null,
+      release: String(m.release_date ?? m.first_air_date ?? "") || null,
+      overview: clean(overview, 110)
+    };
+  });
+  const where = providerLabel || "platform streaming di Indonesia";
+  const what = tv ? (korean ? "drama Korea" : "serial") : "film";
+  const body = items.map((it, i) => `${i + 1}. ${it.title}${it.genres ? ` [${it.genres}]` : ""}${it.release ? ` - rilis ${it.release}` : ""}`).join("\n");
+  const note = `KARTU TONTONAN (poster, genre, rating) SUDAH tampil otomatis di aplikasi. Tulis HANYA 1-2 kalimat pengantar yang hangat (sebut ini ${what} populer di ${where} berdasarkan TMDB, diurutkan dari yang sedang populer), lalu tawarkan bantuan memilih sesuai genre/mood. JANGAN mengulang daftar dan JANGAN membuat kartu ln-card film. Ketersediaan bisa berubah, sarankan cek langsung di aplikasinya.`;
+  return {
+    block: wrap("tontonan", "TMDB", `${note}\n${body}`),
+    sourceLine: "Sumber: TMDB",
+    card: { type: "movies", title: `${tv ? (korean ? "Drama Korea" : "Serial") : "Film"} populer di ${where}`, items }
+  };
+}
+
+async function getStreaming(env: LiveEnv, provider: string | null, tv: boolean, korean: boolean): Promise<LiveContext | null> {
+  if (!env.TMDB_API_KEY) return null;
+  return cached(env.RATE_LIMIT_KV, `live:st:${provider ?? "all"}:${tv ? "t" : "m"}${korean ? "k" : ""}`, MOVIES_CACHE_SEC, () => loadStreaming(env, provider, tv, korean));
+}
+
 // ---------- Pintu masuk ----------
 /**
  * Ambil konteks real-time bila pertanyaan membutuhkannya. Mengembalikan null bila tidak perlu / gagal,
@@ -364,6 +502,16 @@ export async function getLiveContext(env: LiveEnv, text: string): Promise<LiveCo
   if (!intent) return null;
   try {
     if (intent.kind === "weather") return withDayFocus(await getWeather(env, intent.location), detectDay(text));
+    if (intent.kind === "streaming") {
+      const st = await getStreaming(env, intent.provider, intent.tv, intent.korean);
+      if (st) return st;
+      return await getSearch(env, text.trim().slice(0, 200), false);
+    }
+    if (intent.kind === "movies") {
+      const movies = await getMovies(env);
+      if (movies) return movies;
+      return await getSearch(env, text.trim().slice(0, 200), false); // TMDB belum diatur -> pakai pencarian web
+    }
     return await getSearch(env, intent.query, intent.news);
   } catch (error) {
     console.error("LN AI live data failed:", error instanceof Error ? error.message : "unknown");

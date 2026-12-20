@@ -57,4 +57,9 @@ class LnAiInfoCardTest {
         assertFalse(shown.contains("{\"type\""))
         assertTrue(shown.contains("Menyiapkan kartu"))
     }
+
+    @Test fun parse_stripsLeadingNumberFromStepTitles() {
+        val card = LnInfoCardParser.parse("""{"type":"steps","items":[{"title":"1. Tentukan tujuan","text":"a"},{"title":"2) Kenali diri","text":"b"},{"title":"Langkah 3: Bangun kebiasaan","text":"c"}]}""")!!
+        assertEquals(listOf("Tentukan tujuan", "Kenali diri", "Bangun kebiasaan"), card.items.map { it.title })
+    }
 }

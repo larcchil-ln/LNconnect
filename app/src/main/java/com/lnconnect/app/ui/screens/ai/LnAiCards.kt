@@ -46,6 +46,7 @@ fun LnAiCard(card: AiCardDto) {
     when (card.type) {
         "weather" -> LnAiWeatherCard(card)
         "news" -> LnAiNewsCard(card)
+        "movies" -> LnAiMoviesCard(card)
         else -> Unit
     }
 }
@@ -224,6 +225,84 @@ private fun LnAiNewsItem(item: AiNewsItemDto) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Film bioskop
+
+@Composable
+private fun LnAiMoviesCard(card: AiCardDto) {
+    if (card.items.isEmpty()) return
+    val colors = LNTheme.colors
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            card.title ?: "Film yang lagi tayang",
+            color = colors.textPrimary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+        card.items.forEachIndexed { index, item ->
+            LnAiMovieRow(index + 1, item)
+            if (index < card.items.lastIndex) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(colors.outline))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LnAiMovieRow(number: Int, item: AiNewsItemDto) {
+    val colors = LNTheme.colors
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Box(
+            Modifier.size(width = 92.dp, height = 138.dp).clip(RoundedCornerShape(14.dp)).background(colors.outline),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!item.poster.isNullOrBlank()) {
+                AsyncImage(
+                    model = item.poster,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(width = 92.dp, height = 138.dp)
+                )
+            } else {
+                Text("🎬", fontSize = 30.sp)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "$number. ${item.title}",
+                color = colors.textPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!item.genres.isNullOrBlank()) {
+                Text(
+                    item.genres,
+                    color = colors.primaryStart,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50))
+                        .background(colors.primaryStart.copy(alpha = 0.16f))
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+            val points = buildList {
+                if (!item.overview.isNullOrBlank()) add(item.overview)
+                item.runtime?.takeIf { it > 0 }?.let { add("Durasi sekitar ${it / 60} jam ${it % 60} menit.") }
+                item.rating?.let { add("Rating ${String.format(java.util.Locale.US, "%.1f", it)}/10.") }
+            }
+            points.forEach { point ->
+                Row {
+                    Text("•", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.width(14.dp))
+                    Text(point, color = colors.textSecondary, fontSize = 13.sp)
+                }
+            }
         }
     }
 }
