@@ -27,6 +27,18 @@ export interface Env {
   GROQ_API_KEY?: string;
   /** ID model Groq (opsional). Kosong = openai/gpt-oss-120b di ai.ts. */
   GROQ_MODEL?: string;
+  /** API key Mistral (secret, opsional). Jadi cadangan setelah Gemini dan Groq. */
+  MISTRAL_API_KEY?: string;
+  /** ID model Mistral (opsional). Kosong = mistral-small-latest di ai.ts. */
+  MISTRAL_MODEL?: string;
+  /** API key NVIDIA NIM dari build.nvidia.com (secret, opsional). */
+  NVIDIA_API_KEY?: string;
+  /** ID model NVIDIA (opsional). Kosong = meta/llama-3.3-70b-instruct di ai.ts. */
+  NVIDIA_MODEL?: string;
+  /** API key OpenRouter (secret, opsional). */
+  OPENROUTER_API_KEY?: string;
+  /** ID model OpenRouter (opsional). Kosong = openrouter/free (router model gratis) di ai.ts. */
+  OPENROUTER_MODEL?: string;
   TURN_KEY_ID?: string;
   TURN_API_TOKEN?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
