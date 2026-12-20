@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
     private var pendingAutoAnswer by mutableStateOf(false)
     private var pendingOpenChatId by mutableStateOf<String?>(null)
+    private var pendingOpenLnAi by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -127,7 +128,9 @@ class MainActivity : ComponentActivity() {
                     ) {
                         LNConnectNavHost(
                             pendingOpenChatId = pendingOpenChatId,
-                            onConsumeOpenChatId = { pendingOpenChatId = null }
+                            onConsumeOpenChatId = { pendingOpenChatId = null },
+                            pendingOpenLnAi = pendingOpenLnAi,
+                            onConsumeOpenLnAi = { pendingOpenLnAi = false }
                         )
                     }
                     CallOverlay(
@@ -144,11 +147,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        com.lnconnect.app.push.AppForeground.isForeground = true
+        com.lnconnect.app.push.LnAiNotifier.cancelDone(this)
         ChatLockStore.onAppForeground()
     }
 
     override fun onStop() {
         super.onStop()
+        com.lnconnect.app.push.AppForeground.isForeground = false
         ChatLockStore.onAppBackground()
     }
 
@@ -180,6 +186,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleNotificationIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.lnconnect.app.push.LnAiNotifier.EXTRA_OPEN_LN_AI, false) == true) {
+            pendingOpenLnAi = true
+            intent.removeExtra(com.lnconnect.app.push.LnAiNotifier.EXTRA_OPEN_LN_AI)
+        }
         val chatId = intent?.getStringExtra(PushNotificationHelper.EXTRA_OPEN_CHAT_ID) ?: return
         if (chatId.isNotBlank()) {
             pendingOpenChatId = chatId

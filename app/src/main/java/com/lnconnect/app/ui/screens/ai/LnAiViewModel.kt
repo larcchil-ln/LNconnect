@@ -7,6 +7,9 @@ import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lnconnect.app.data.api.AiCardDto
+import com.lnconnect.app.push.AppForeground
+import com.lnconnect.app.push.LnAiForegroundService
+import com.lnconnect.app.push.LnAiNotifier
 import com.lnconnect.app.data.api.AiModelDto
 import com.lnconnect.app.data.api.AiPromptDto
 import com.lnconnect.app.data.api.AiVoiceDto
@@ -180,6 +183,21 @@ class LnAiViewModel @Inject constructor(
     private val prefs = context.getSharedPreferences("ln_ai", Context.MODE_PRIVATE)
     private var sendJob: Job? = null
 
+    init {
+        // Selama LN AI bekerja, jaga proses tetap hidup agar jawaban selesai walau app di latar belakang.
+        viewModelScope.launch {
+            _uiState.map { it.isSending }.distinctUntilChanged().collect { sending ->
+                if (sending) LnAiForegroundService.start(context) else LnAiForegroundService.stop(context)
+            }
+        }
+    }
+
+    /** Beri tahu lewat notifikasi bila jawaban selesai saat pengguna tidak sedang melihat app. */
+    private fun notifyDoneIfBackground(preview: String) {
+        if (AppForeground.isForeground) return
+        LnAiNotifier.showDone(context, preview)
+    }
+
     /** Mode suara Leo (mendengar -> LN AI -> dibacakan ElevenLabs -> mendengar lagi). */
     val voiceMode = LnAiVoiceMode(
         context = context,
@@ -230,6 +248,7 @@ class LnAiViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        LnAiForegroundService.stop(context)
         wakeWord.stop()
         voiceMode.release()
         voice.shutdown()
@@ -441,6 +460,7 @@ class LnAiViewModel @Inject constructor(
         }
         if (voiceMode.isOpen) voiceMode.onAnswerDone(LnAiRich.plainText(answer))
         else if (_uiState.value.autoSpeak) speakText(LnAiRich.plainText(answer), _uiState.value.messages.lastIndex)
+        notifyDoneIfBackground(LnAiRich.plainText(answer))
     }
 
     private fun failSending(message: String?) {
@@ -629,6 +649,7 @@ class LnAiViewModel @Inject constructor(
             ensureActive()
             imageResult
                 .onSuccess { path ->
+                    notifyDoneIfBackground(if (editing) "Hasil edit fotomu sudah jadi ✨" else "Gambarmu sudah jadi ✨")
                     _uiState.value = _uiState.value.copy(
                         messages = _uiState.value.messages + LnAiMessage("assistant", if (editing) "Ini hasil editnya ✨" else "Ini gambarnya ✨", imagePath = path),
                         isSending = false,

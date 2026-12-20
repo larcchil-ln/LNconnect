@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -88,9 +89,22 @@ sealed interface LNRoute {
 @Composable
 fun LNConnectNavHost(
     pendingOpenChatId: String? = null,
-    onConsumeOpenChatId: () -> Unit = {}
+    onConsumeOpenChatId: () -> Unit = {},
+    pendingOpenLnAi: Boolean = false,
+    onConsumeOpenLnAi: () -> Unit = {}
 ) {
     val navController = rememberNavController()
+
+    // Ketuk notifikasi "LN AI sudah menjawab" -> buka layar LN AI.
+    LaunchedEffect(pendingOpenLnAi) {
+        if (pendingOpenLnAi) {
+            onConsumeOpenLnAi()
+            val dest = navController.currentDestination
+            if (dest != null && !dest.hasRoute<LNRoute.LnAi>() && !dest.hasRoute<LNRoute.Splash>()) {
+                navController.navigate(LNRoute.LnAi) { launchSingleTop = true }
+            }
+        }
+    }
     val safePopBack: () -> Unit = {
         if (navController.previousBackStackEntry != null) {
             navController.popBackStack()

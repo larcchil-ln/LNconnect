@@ -387,17 +387,7 @@ private fun LnAiScreenContent(
             }
         }
       ) {
-        // Latar hijau yang memudar ke warna dasar tema
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0.0f to AiGreenTop,
-                    0.30f to AiGreenMid,
-                    0.62f to AiGreenMid.copy(alpha = 0.28f),
-                    0.85f to Color.Transparent
-                )
-            )
-        )
+        // Latar polos mengikuti tema (bersih seperti Claude): jawaban AI tampil langsung di atasnya.
         Column(Modifier.fillMaxSize().imePadding()) {
             // ===== Header =====
             Row(
@@ -407,26 +397,25 @@ private fun LnAiScreenContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali", tint = colors.textPrimary)
                 }
                 Box(
-                    Modifier.size(50.dp)
-                        .shadow(10.dp, CircleShape, ambientColor = AiAccent, spotColor = AiAccent)
+                    Modifier.size(42.dp)
                         .clip(CircleShape)
                         .background(Brush.radialGradient(listOf(Color(0xFF0E7A4E), Color(0xFF064E33))))
                         .border(1.5.dp, AiAccent.copy(alpha = 0.75f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Psychology, contentDescription = null, tint = Color(0xFFB9F6D5), modifier = Modifier.size(30.dp))
+                    Icon(Icons.Rounded.Psychology, contentDescription = null, tint = Color(0xFFB9F6D5), modifier = Modifier.size(25.dp))
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text("LN AI", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("LN AI", color = colors.textPrimary, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     // Subjudul berubah mengikuti prompt pertama percakapan (beberapa kata saja).
                     val headerTitle = lnAiHeaderTitle(state.messages.firstOrNull { it.role == "user" }?.content)
                     Crossfade(targetState = headerTitle, label = "aiHeaderTitle") { title ->
                         Text(
                             title,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = colors.textSecondary,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -434,11 +423,11 @@ private fun LnAiScreenContent(
                     }
                 }
                 IconButton(onClick = { viewModel.loadConversations(); viewModel.loadPrompts(); historyOpen = true }) {
-                    Icon(Icons.Rounded.History, contentDescription = "Riwayat", tint = Color.White)
+                    Icon(Icons.Rounded.History, contentDescription = "Riwayat", tint = colors.textPrimary)
                 }
                 Box {
                     IconButton(onClick = { menuCategory = 0; menuOpen = true }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", tint = Color.White)
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", tint = colors.textPrimary)
                     }
                     DropdownMenu(
                         expanded = menuOpen,
@@ -515,17 +504,19 @@ private fun LnAiScreenContent(
                 }
             }
 
+            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.outline.copy(alpha = 0.45f)))
+
             // ===== Isi percakapan =====
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
                 if (state.isRestoring) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                            CircularProgressIndicator(color = colors.primaryStart, strokeWidth = 3.dp)
                         }
                     }
                 }
@@ -538,13 +529,13 @@ private fun LnAiScreenContent(
                                 "Halo, $firstName! 👋",
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = colors.textPrimary
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 "Ada yang bisa kubantu hari ini?",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = Color.White.copy(alpha = 0.88f),
+                                color = colors.textSecondary,
                                 textAlign = TextAlign.Center
                             )
                             Spacer(Modifier.height(8.dp))
@@ -552,14 +543,13 @@ private fun LnAiScreenContent(
                     }
                     item {
                         Surface(
-                            color = Color.White.copy(alpha = 0.10f),
-                            shape = RoundedCornerShape(26.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
+                            color = Color.Transparent,
+                            shape = RoundedCornerShape(26.dp)
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(Modifier.padding(start = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                                    Text("  Coba tanyakan:", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(22.dp))
+                                    Text("  Coba tanyakan:", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
                                 }
                                 suggestions.forEach { (icon, label, example) ->
                                     SuggestionRow(icon, label) { prompt = example }
@@ -583,18 +573,12 @@ private fun LnAiScreenContent(
                         Row(verticalAlignment = Alignment.Top) {
                             AiAvatar()
                             Column(Modifier.padding(start = 10.dp)) {
-                                Surface(
-                                    color = colors.surface,
-                                    shape = RoundedCornerShape(20.dp),
-                                    shadowElevation = 3.dp
-                                ) {
-                                    Text(
-                                        "Aku di sini, siap membantu kamu! Tanyakan apa saja, ya 😊",
-                                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                        color = colors.textPrimary,
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                }
+                                Text(
+                                    "Aku di sini, siap membantu kamu! Tanyakan apa saja, ya 😊",
+                                    Modifier.padding(top = 4.dp),
+                                    color = colors.textPrimary,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
                                 Text(
                                     formatTime(greetingTime),
                                     Modifier.padding(start = 6.dp, top = 4.dp),
@@ -687,13 +671,8 @@ private fun LnAiScreenContent(
                         }
                     } else {
                         // Jawaban AI selebar layar (seperti Claude): tanpa avatar di samping, teks memakai seluruh lebar.
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = colors.surface,
-                            shape = RoundedCornerShape(22.dp),
-                            shadowElevation = 3.dp
-                        ) {
-                            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        run {
+                            Column(Modifier.fillMaxWidth()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     AiAvatar(size = 30.dp)
                                     Text(
@@ -1331,22 +1310,23 @@ private fun LnAiUserPhoto(path: String, onClick: () -> Unit) {
 
 @Composable
 private fun SuggestionRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val colors = LNTheme.colors
     Surface(
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
-        color = Color.White.copy(alpha = 0.08f),
+        color = colors.surface,
         shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.6f))
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+            Icon(icon, contentDescription = null, tint = colors.primaryStart, modifier = Modifier.size(26.dp))
             Text(
                 label,
                 Modifier.weight(1f).padding(horizontal = 14.dp),
-                color = Color.White,
+                color = colors.textPrimary,
                 style = MaterialTheme.typography.bodyMedium
             )
-            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.9f))
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = colors.textSecondary)
         }
     }
 }
@@ -1466,13 +1446,8 @@ private fun LnAiReplyPreview(quote: LnAiQuote, onClose: () -> Unit) {
 @Composable
 private fun LnAiLiveBlock(state: LnAiUiState) {
     val colors = LNTheme.colors
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = colors.surface,
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = 3.dp
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp).animateContentSize()) {
+    run {
+        Column(Modifier.fillMaxWidth().animateContentSize()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AiAvatar(size = 30.dp)
                 Text(
