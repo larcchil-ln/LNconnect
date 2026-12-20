@@ -43,12 +43,20 @@ const GEMINI_DEFAULT_MODEL = "gemini-flash-latest";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b"; // llama-3.3-70b-versatile sudah dimatikan Groq (16 Agustus 2026)
 
+// Penyedia tambahan (semua memakai format OpenAI Chat Completions). Aktif hanya bila API key-nya terpasang di worker.
+const MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions";
+const MISTRAL_DEFAULT_MODEL = "mistral-small-latest";
+const NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
+const NVIDIA_DEFAULT_MODEL = "meta/llama-3.3-70b-instruct";
+const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+const OPENROUTER_DEFAULT_MODEL = "openrouter/free"; // router resmi yang memilih model gratis yang sedang tersedia
+
 /**
  * Daftar model yang bisa dipilih pengguna dari aplikasi (chip di sebelah "Buat gambar").
  * Untuk menambah model: tambah satu baris di sini. Model yang gagal dipanggil otomatis diganti rantai bawaan,
  * jadi ID yang keliru tidak merusak chat. Gemini/Groq hanya tampil bila API key-nya terpasang di worker.
  */
-type ModelProvider = "gemini" | "groq" | "workers";
+type ModelProvider = "gemini" | "groq" | "mistral" | "nvidia" | "openrouter" | "workers";
 type ModelOption = { id: string; label: string; note: string; provider: ModelProvider; model: string; vision: boolean };
 const MODEL_OPTIONS: ModelOption[] = [
   { id: "gemini-flash", label: "Gemini Flash", note: "Cepat, paham gambar", provider: "gemini", model: "gemini-flash-latest", vision: true },
@@ -56,6 +64,9 @@ const MODEL_OPTIONS: ModelOption[] = [
   { id: "gemini-flash-lite", label: "Gemini Flash Lite", note: "Paling ringan & hemat", provider: "gemini", model: "gemini-flash-lite-latest", vision: true },
   { id: "gpt-oss-120b", label: "GPT-OSS 120B", note: "Groq, sangat cepat", provider: "groq", model: "openai/gpt-oss-120b", vision: false },
   { id: "gpt-oss-20b", label: "GPT-OSS 20B", note: "Groq, ringan", provider: "groq", model: "openai/gpt-oss-20b", vision: false },
+  { id: "mistral-small", label: "Mistral Small", note: "Mistral, seimbang", provider: "mistral", model: "mistral-small-latest", vision: true },
+  { id: "llama-nvidia", label: "Llama 3.3 70B", note: "NVIDIA, gratis", provider: "nvidia", model: "meta/llama-3.3-70b-instruct", vision: false },
+  { id: "openrouter-free", label: "OpenRouter Gratis", note: "Model gratis otomatis", provider: "openrouter", model: "openrouter/free", vision: true },
   { id: "glm-flash", label: "GLM 4.7 Flash", note: "Workers AI", provider: "workers", model: AI_MODEL, vision: false },
   { id: "gemma-vision", label: "Gemma 4 26B", note: "Workers AI, paham gambar", provider: "workers", model: VISION_MODEL, vision: true }
 ];
@@ -69,6 +80,9 @@ function findModelOption(id: string | null | undefined): ModelOption | undefined
 function modelAvailable(env: Env, m: ModelOption): boolean {
   if (m.provider === "gemini") return !!env.GEMINI_API_KEY?.trim();
   if (m.provider === "groq") return !!env.GROQ_API_KEY?.trim();
+  if (m.provider === "mistral") return !!env.MISTRAL_API_KEY?.trim();
+  if (m.provider === "nvidia") return !!env.NVIDIA_API_KEY?.trim();
+  if (m.provider === "openrouter") return !!env.OPENROUTER_API_KEY?.trim();
   return true;
 }
 
@@ -76,6 +90,14 @@ function modelAvailable(env: Env, m: ModelOption): boolean {
 function usableChoice(data: { model?: string | null }, hasImage: boolean): ModelOption | undefined {
   const choice = findModelOption(data.model);
   return choice && (!hasImage || choice.vision) ? choice : undefined;
+}
+
+/** Beberapa penyedia (NVIDIA NIM) hanya menerima satu pesan system: gabungkan semuanya ke yang pertama. */
+function mergeSystemMessages(messages: AiChatMessage[]): AiChatMessage[] {
+  const systems = messages.filter((m) => m.role === "system" && typeof m.content === "string");
+  if (systems.length < 2) return messages;
+  const merged = { ...systems[0], content: systems.map((m) => m.content as string).join("\n\n") } as AiChatMessage;
+  return [merged, ...messages.filter((m) => m.role !== "system")];
 }
 
 type ChatRunInput = {
@@ -88,20 +110,26 @@ type ChatRunInput = {
 };
 
 /**
- * Jalankan model chat dengan rantai penyedia: Gemini -> Groq -> Workers AI (urutan dua penyedia pertama
+ * Jalankan model chat dengan rantai penyedia: Gemini -> Groq -> Mistral -> NVIDIA NIM -> OpenRouter -> Workers AI (urutan dua penyedia pertama
  * bisa dibalik lewat input.prefer). Penyedia yang tidak punya API key dilewati; yang gagal (kuota habis, key salah,
  * model tidak ada, timeout) otomatis diganti penyedia berikutnya. Hanya untuk jawaban chat LN AI.
  */
 async function runChatModel(env: Env, workersModel: string, input: ChatRunInput): Promise<unknown> {
-  type Provider = { name: string; url: string; key: string; model: string; tokensField: "max_tokens" | "max_completion_tokens" };
+  type Provider = { name: string; url: string; key: string; model: string; tokensField: "max_tokens" | "max_completion_tokens"; singleSystem?: boolean };
   const providers: Provider[] = [];
   const gemini = env.GEMINI_API_KEY?.trim();
   if (gemini) providers.push({ name: "Gemini", url: GEMINI_URL, key: gemini, model: env.GEMINI_MODEL?.trim() || GEMINI_DEFAULT_MODEL, tokensField: "max_tokens" });
   const groq = env.GROQ_API_KEY?.trim();
   if (groq) providers.push({ name: "Groq", url: GROQ_URL, key: groq, model: env.GROQ_MODEL?.trim() || GROQ_DEFAULT_MODEL, tokensField: "max_completion_tokens" });
-  // Groq tidak bisa membaca gambar: kalau pesan membawa foto, lewati supaya tidak gagal 400 lalu jatuh ke penyedia lain.
+  const mistral = env.MISTRAL_API_KEY?.trim();
+  if (mistral) providers.push({ name: "Mistral", url: MISTRAL_URL, key: mistral, model: env.MISTRAL_MODEL?.trim() || MISTRAL_DEFAULT_MODEL, tokensField: "max_tokens" });
+  const nvidia = env.NVIDIA_API_KEY?.trim();
+  if (nvidia) providers.push({ name: "NVIDIA", url: NVIDIA_URL, key: nvidia, model: env.NVIDIA_MODEL?.trim() || NVIDIA_DEFAULT_MODEL, tokensField: "max_tokens", singleSystem: true });
+  const openrouter = env.OPENROUTER_API_KEY?.trim();
+  if (openrouter) providers.push({ name: "OpenRouter", url: OPENROUTER_URL, key: openrouter, model: env.OPENROUTER_MODEL?.trim() || OPENROUTER_DEFAULT_MODEL, tokensField: "max_tokens" });
+  // Groq dan NVIDIA tidak bisa membaca gambar: kalau pesan membawa foto, lewati supaya tidak gagal 400 lalu jatuh ke penyedia lain.
   const hasImagePart = input.messages.some((m) => Array.isArray(m.content) && (m.content as Array<{ type?: string }>).some((p) => p?.type === "image_url"));
-  if (hasImagePart) { for (let i = providers.length - 1; i >= 0; i--) if (providers[i].name === "Groq") providers.splice(i, 1); }
+  if (hasImagePart) { for (let i = providers.length - 1; i >= 0; i--) if (providers[i].name === "Groq" || providers[i].name === "NVIDIA") providers.splice(i, 1); }
   if (input.prefer === "groq") providers.sort((x, y) => (x.name === "Groq" ? -1 : 0) - (y.name === "Groq" ? -1 : 0));
 
   // Model pilihan pengguna dicoba lebih dulu.
@@ -110,6 +138,12 @@ async function runChatModel(env: Env, workersModel: string, input: ChatRunInput)
     providers.unshift({ name: "Gemini", url: GEMINI_URL, key: gemini, model: choice.model, tokensField: "max_tokens" });
   } else if (choice?.provider === "groq" && groq) {
     providers.unshift({ name: "Groq", url: GROQ_URL, key: groq, model: choice.model, tokensField: "max_completion_tokens" });
+  } else if (choice?.provider === "mistral" && mistral) {
+    providers.unshift({ name: "Mistral", url: MISTRAL_URL, key: mistral, model: choice.model, tokensField: "max_tokens" });
+  } else if (choice?.provider === "nvidia" && nvidia) {
+    providers.unshift({ name: "NVIDIA", url: NVIDIA_URL, key: nvidia, model: choice.model, tokensField: "max_tokens", singleSystem: true });
+  } else if (choice?.provider === "openrouter" && openrouter) {
+    providers.unshift({ name: "OpenRouter", url: OPENROUTER_URL, key: openrouter, model: choice.model, tokensField: "max_tokens" });
   } else if (choice?.provider === "workers") {
     try {
       const ai0 = env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
@@ -129,7 +163,7 @@ async function runChatModel(env: Env, workersModel: string, input: ChatRunInput)
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${provider.key}` },
       body: JSON.stringify({
         model: provider.model,
-        messages: input.messages,
+        messages: provider.singleSystem ? mergeSystemMessages(input.messages) : input.messages,
         [provider.tokensField]: input.max_tokens,
         temperature: input.temperature,
         stream: input.stream === true,
@@ -161,7 +195,7 @@ async function runChatModel(env: Env, workersModel: string, input: ChatRunInput)
       console.error(`${provider.name} error, coba penyedia berikutnya:`, error instanceof Error ? error.message : "unknown");
     }
   }
-  if (providers.length === 0) console.log("Tidak ada GEMINI_API_KEY/GROQ_API_KEY yang terbaca worker ini, memakai Workers AI.");
+  if (providers.length === 0) console.log("Tidak ada API key penyedia AI (Gemini/Groq/Mistral/NVIDIA/OpenRouter) yang terbaca worker ini, memakai Workers AI.");
   const ai = env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
   console.log(`LN AI dijawab oleh Workers AI (${workersModel})`);
   const { reasoning_effort: _r, prefer: _p, choice: _c, ...workersInput } = input;
