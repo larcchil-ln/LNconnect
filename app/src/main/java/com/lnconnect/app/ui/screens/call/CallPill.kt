@@ -1,6 +1,27 @@
 package com.lnconnect.app.ui.screens.call
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.sp
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,7 +59,15 @@ object CallPillHost {
     var headers by mutableIntStateOf(0)
 }
 
-/** Pil yang menempel di header Beranda. */
+/** True bila pil panggilan sedang tampil di header Beranda (dipakai untuk menyesuaikan tata letak). */
+@Composable
+fun rememberHeaderCallVisible(enabled: Boolean): Boolean {
+    val manager = LocalCallManager.current ?: return false
+    val active by manager.activeCall.collectAsStateWithLifecycle()
+    return enabled && active?.isMinimizedInApp == true
+}
+
+/** Pil yang menempel di header Beranda (di samping logo). Muncul/hilang dengan animasi. */
 @Composable
 fun HeaderCallPill(enabled: Boolean, modifier: Modifier = Modifier) {
     val manager = LocalCallManager.current ?: return
@@ -49,17 +78,193 @@ fun HeaderCallPill(enabled: Boolean, modifier: Modifier = Modifier) {
             onDispose { CallPillHost.headers-- }
         }
     }
-    val call = active?.takeIf { enabled && it.isMinimizedInApp } ?: return
+    val current = active?.takeIf { enabled && it.isMinimizedInApp }
+    // Simpan panggilan terakhir supaya animasi keluar masih punya isi untuk digambar.
+    var last by remember { mutableStateOf<ActiveCallState?>(null) }
+    if (current != null) last = current
     val video by manager.remoteVideoTrack.collectAsStateWithLifecycle()
-    val egl = remember(call.callId) { manager.getEglContext() }
-    CallPill(
-        call = call,
-        remoteVideoTrack = video,
-        eglContext = egl,
-        onExpand = { manager.setMinimizedInApp(false) },
-        onEnd = { manager.endActiveCall() },
+    val shown = last ?: return
+    val egl = remember(shown.callId) { manager.getEglContext() }
+
+    AnimatedVisibility(
+        visible = current != null,
+        enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.7f, animationSpec = spring(dampingRatio = 0.7f)) +
+            expandHorizontally(expandFrom = Alignment.Start),
+        exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.7f) + shrinkHorizontally(shrinkTowards = Alignment.Start),
         modifier = modifier
+    ) {
+        HeaderCallPillContent(
+            call = shown,
+            remoteVideoTrack = video,
+            eglContext = egl,
+            onExpand = { manager.setMinimizedInApp(false) },
+            onEnd = { manager.endActiveCall() }
+        )
+    }
+}
+
+/**
+ * Desain pil panggilan di header: kaca hijau gelap, avatar dengan gelombang berdenyut saat tersambung,
+ * pewaktu + equalizer mini, dan tombol tutup merah. Lebarnya menyesuaikan sisa ruang (nama dipotong).
+ */
+@Composable
+private fun HeaderCallPillContent(
+    call: ActiveCallState,
+    remoteVideoTrack: org.webrtc.VideoTrack?,
+    eglContext: org.webrtc.EglBase.Context?,
+    onExpand: () -> Unit,
+    onEnd: () -> Unit
+) {
+    val colors = LNTheme.colors
+    val reduced = com.lnconnect.app.ui.theme.rememberReducedMotion()
+    val connected = call.phase == CallPhase.CONNECTED
+    val inf = rememberInfiniteTransition(label = "call_pill")
+    val ring by inf.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "ring"
     )
+    val borderPulse by inf.animateFloat(
+        0.35f, 0.85f,
+        infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "border_pulse"
+    )
+    val ringV = if (reduced) 0f else ring
+    val borderA = if (reduced) 0.6f else borderPulse
+    val shape = RoundedCornerShape(26.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(if (pressed) 0.96f else 1f, tween(100), label = "pill_press")
+
+    Row(
+        modifier = Modifier
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .widthIn(max = 210.dp)
+            .height(44.dp)
+            .shadow(8.dp, shape, ambientColor = colors.online, spotColor = colors.online)
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(listOf(Color(0xEE07241C), Color(0xEE0F3B2D)))
+            )
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(
+                        colors.online.copy(alpha = if (connected) borderA else 0.35f),
+                        Color.White.copy(alpha = 0.30f)
+                    )
+                ),
+                shape
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClickLabel = "Perbesar panggilan",
+                onClick = onExpand
+            )
+            .padding(start = 5.dp, end = 5.dp)
+            .testTag("inapp_call_mini_pip"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        // Avatar + gelombang suara saat tersambung.
+        Box(
+            Modifier
+                .size(36.dp)
+                .drawBehind {
+                    if (connected) {
+                        val r = size.minDimension / 2f
+                        drawCircle(
+                            color = colors.online.copy(alpha = (1f - ringV) * 0.55f),
+                            radius = r * (0.78f + 0.22f * ringV),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(Modifier.size(30.dp).clip(CircleShape)) {
+                if (call.kind == "video" && call.remoteVideoEnabled && remoteVideoTrack != null) {
+                    WebRtcVideoRenderer(remoteVideoTrack, eglContext, Modifier.fillMaxSize())
+                } else {
+                    UserAvatar(
+                        name = call.peerName,
+                        avatarKey = call.peerAvatarKey,
+                        size = 30.dp,
+                        showOnlineDot = false
+                    )
+                }
+            }
+        }
+
+        Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.Center) {
+            Text(
+                text = call.peerName,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.5.sp,
+                    lineHeight = 15.sp
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                CallEqualizer(active = connected && !reduced, color = colors.online)
+                Text(
+                    text = when {
+                        connected -> formatCallTimer(call.elapsedSec)
+                        call.kind == "video" -> "Video…"
+                        else -> "Menyambung…"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = colors.online,
+                    maxLines = 1
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(colors.danger, colors.danger.copy(alpha = 0.78f))))
+                .clickable(onClickLabel = "Akhiri panggilan", onClick = onEnd),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(LnIcons.HangUp, "Akhiri panggilan", tint = Color.White, modifier = Modifier.size(17.dp))
+        }
+    }
+}
+
+/** Equalizer mini (3 batang) yang bergerak saat panggilan tersambung. */
+@Composable
+private fun CallEqualizer(active: Boolean, color: Color) {
+    val inf = rememberInfiniteTransition(label = "eq")
+    val durations = listOf(520, 380, 450)
+    Row(
+        modifier = Modifier.height(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        durations.forEachIndexed { i, d ->
+            val h by inf.animateFloat(
+                0.3f, 1f,
+                infiniteRepeatable(tween(d, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                label = "eq_$i"
+            )
+            Box(
+                Modifier
+                    .width(2.5.dp)
+                    .fillMaxHeight(if (active) h else 0.35f)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+        }
+    }
 }
 
 @Composable

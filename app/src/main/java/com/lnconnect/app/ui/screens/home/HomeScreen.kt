@@ -1,5 +1,11 @@
 package com.lnconnect.app.ui.screens.home
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloat
+
 import com.lnconnect.app.ui.components.AvatarCropDialog
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -121,6 +127,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.lnconnect.app.ui.components.HeaderStyle
 import com.lnconnect.app.ui.screens.call.HeaderCallPill
+import com.lnconnect.app.ui.screens.call.rememberHeaderCallVisible
 import com.lnconnect.app.data.ws.SocketState
 import com.lnconnect.app.ui.components.AuroraBackground
 import com.lnconnect.app.ui.components.LNConnectLogo
@@ -184,6 +191,8 @@ fun HomeScreen(
     val selectedTab = pagerState.currentPage
 
     var showProfile by rememberSaveable { mutableStateOf(false) }
+    // Titik jangkar robot LN AI: tepat di atas tombol chat baru (diukur dari layar).
+    var robotAnchor by remember { mutableStateOf<Offset?>(null) }
     val hazeState = remember { HazeState() }
 
     var cropUri by remember { mutableStateOf<android.net.Uri?>(null) }
@@ -280,6 +289,15 @@ fun HomeScreen(
                     containerColor = Color.Transparent,
                     snackbarHost = { PillSnackbarHost(snackbarHostState) },
                     floatingActionButton = {
+                        Column(horizontalAlignment = Alignment.End) {
+                        // Penanda posisi bawaan robot LN AI (robot aslinya digambar di lapisan atas layar).
+                        Box(
+                            Modifier
+                                .padding(end = 4.dp)
+                                .size(48.dp)
+                                .onGloballyPositioned { robotAnchor = it.positionInRoot() }
+                        )
+                        if (selectedTab == 0) Spacer(Modifier.height(12.dp))
                         AnimatedVisibility(
                             visible = selectedTab == 0,
                             enter = scaleIn(
@@ -310,6 +328,7 @@ fun HomeScreen(
                                     contentDescription = "Chat Baru"
                                 )
                             }
+                        }
                         }
                     },
                     topBar = {
@@ -380,6 +399,13 @@ fun HomeScreen(
                     }
                 }
             }
+
+            DraggableLnAiRobot(
+                anchor = robotAnchor,
+                screenWidthPx = constraints.maxWidth,
+                screenHeightPx = constraints.maxHeight,
+                onOpenAi = onOpenAi
+            )
 
             AnimatedVisibility(
                 visible = showProfile,
@@ -492,6 +518,7 @@ private fun PremiumHeader(
         ?: username?.takeIf { it.isNotBlank() }
         ?: "Teman"
 
+    val callVisible = rememberHeaderCallVisible(callPillEnabled)
     val headerShape = RoundedCornerShape(bottomStart = 36.dp, bottomEnd = 36.dp)
     var headerSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
@@ -528,8 +555,9 @@ private fun PremiumHeader(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 with(sharedTransitionScope) {
                     LNConnectLogo(
@@ -542,9 +570,14 @@ private fun PremiumHeader(
                         contentDescriptionText = stringResource(R.string.cd_app_logo)
                     )
                 }
-                LnAiHeaderButton(onClick = onOpenAi)
+                HeaderCallPill(enabled = callPillEnabled, modifier = Modifier.weight(1f, fill = false))
             }
             val profileLabel = stringResource(R.string.nav_profile)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+            AskLnAiButton(onClick = onOpenAi, compact = callVisible)
             Box(
                 modifier = Modifier
                     .size(52.dp)
@@ -561,6 +594,7 @@ private fun PremiumHeader(
                     size = 44.dp,
                     showOnlineDot = false
                 )
+            }
             }
         }
 
@@ -630,105 +664,170 @@ private fun PremiumHeader(
                 }
             }
         }
-        Box(
-            modifier = Modifier.weight(1f).height(40.dp).padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            HeaderCallPill(enabled = callPillEnabled)
-        }
         ConnectionStatusPill(socketState = socketState)
         }
     }
-    DraggableLnAiRobot(
-        headerWidthPx = headerSize.width,
-        headerHeightPx = headerSize.height,
-        onOpenAi = onOpenAi
-    )
     }
 }
 
+/** Tombol "Tanya LN AI": border hijau berputar, kilau menyapu, ikon kilat berdenyut. */
 @Composable
-private fun LnAiHeaderButton(onClick: () -> Unit) {
-    val pillShape = LNTheme.shapes.pill
-    Row(
+private fun AskLnAiButton(onClick: () -> Unit, compact: Boolean = false) {
+    val reduced = com.lnconnect.app.ui.theme.rememberReducedMotion()
+    val pill = LNTheme.shapes.pill
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "ask_ai")
+    val spin by inf.animateFloat(
+        0f, 360f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            tween(3600, easing = androidx.compose.animation.core.LinearEasing)
+        ), label = "ask_ai_spin"
+    )
+    val shimmer by inf.animateFloat(
+        -0.3f, 1.3f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            tween(2600, easing = androidx.compose.animation.core.LinearEasing)
+        ), label = "ask_ai_shimmer"
+    )
+    val pulse by inf.animateFloat(
+        0.85f, 1.25f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            tween(1100, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse
+        ), label = "ask_ai_pulse"
+    )
+    val tilt by inf.animateFloat(
+        -14f, 14f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            tween(1500, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse
+        ), label = "ask_ai_tilt"
+    )
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(110), label = "ask_ai_press")
+
+    val spinV = if (reduced) 0f else spin
+    val shimmerV = if (reduced) -1f else shimmer
+    val pulseV = if (reduced) 1f else pulse
+    val tiltV = if (reduced) 0f else tilt
+    val sweep = Brush.sweepGradient(
+        listOf(
+            Color(0xFF22C55E), Color(0xFFB7F7CF), Color(0xFF14B8A6),
+            Color(0xFF0E5A38), Color(0xFF22C55E)
+        )
+    )
+
+    Box(
         modifier = Modifier
-            .clip(pillShape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        Color(0xFF062A1B).copy(alpha = 0.85f),
-                        Color(0xFF0E5A38).copy(alpha = 0.80f)
+            .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+            .clip(pill)
+            .drawBehind {
+                androidx.compose.ui.graphics.drawscope.rotate(spinV) {
+                    drawCircle(brush = sweep, radius = kotlin.math.max(size.width, size.height))
+                }
+            }
+            .padding(1.5.dp)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .testTag("nav_ln_ai")
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(pill)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color(0xFF062A1B), Color(0xFF0B4A2E))
                     )
                 )
-            )
-            .border(
-                1.2.dp,
-                Brush.linearGradient(
-                    listOf(
-                        Color(0xFFB7F7CF).copy(alpha = 0.95f),
-                        Color(0xFF22C55E).copy(alpha = 0.45f)
+                .drawWithContent {
+                    drawContent()
+                    val x = size.width * shimmerV
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color.Transparent, Color.White.copy(alpha = 0.30f), Color.Transparent),
+                            startX = x - size.width * 0.22f,
+                            endX = x + size.width * 0.22f
+                        )
                     )
+                }
+                .padding(
+                    start = 11.dp,
+                    end = if (compact) 11.dp else 14.dp,
+                    top = 9.dp, bottom = 9.dp
                 ),
-                pillShape
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = Color(0xFF86EFAC),
+                modifier = Modifier
+                    .size(17.dp)
+                    .graphicsLayer { scaleX = pulseV; scaleY = pulseV; rotationZ = tiltV }
             )
-            .clickable(onClick = onClick)
-            .testTag("nav_ln_ai")
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            imageVector = androidx.compose.material.icons.Icons.Rounded.AutoAwesome,
-            contentDescription = null,
-            tint = Color(0xFF86EFAC),
-            modifier = Modifier.size(17.dp)
-        )
-        Text(
-            text = "LN AI",
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontFamily = com.lnconnect.app.ui.theme.PoppinsFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
-                letterSpacing = 0.2.sp
-            ),
-            color = Color.White
-        )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !compact,
+                enter = androidx.compose.animation.expandHorizontally() + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.fadeOut()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = "Tanya LN AI",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = com.lnconnect.app.ui.theme.PoppinsFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            letterSpacing = 0.1.sp
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
     }
 }
 
 /**
- * Maskot robot LN AI: lebih besar, bisa digeser bebas di area header (posisi diingat), ketuk untuk
- * membuka LN AI.
+ * Maskot robot LN AI: melayang di seluruh layar Beranda, bisa digeser bebas (posisi diingat),
+ * ketuk untuk membuka LN AI. Posisi awalnya tepat di atas tombol chat baru.
  */
 @Composable
-private fun DraggableLnAiRobot(headerWidthPx: Int, headerHeightPx: Int, onOpenAi: () -> Unit) {
-    if (headerWidthPx <= 0 || headerHeightPx <= 0) return
+private fun DraggableLnAiRobot(
+    anchor: Offset?,
+    screenWidthPx: Int,
+    screenHeightPx: Int,
+    onOpenAi: () -> Unit
+) {
+    if (anchor == null || screenWidthPx <= 0 || screenHeightPx <= 0) return
     val context = LocalContext.current
     val density = LocalDensity.current
     val prefs = remember { context.getSharedPreferences("ln_ai_robot", android.content.Context.MODE_PRIVATE) }
     val robotSize = 48.dp
     val sizePx = with(density) { robotSize.toPx() }
-    val maxX = (headerWidthPx - sizePx).coerceAtLeast(0f)
-    val maxY = (headerHeightPx - sizePx).coerceAtLeast(0f)
+    val maxX = (screenWidthPx - sizePx).coerceAtLeast(0f)
+    val maxY = (screenHeightPx - sizePx).coerceAtLeast(0f)
 
-    // Posisi awal: di kiri foto profil, sejajar dengan baris logo.
-    val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
-    val defX = headerWidthPx - with(density) { (22.dp + 52.dp + 10.dp).toPx() } - sizePx
-    val defY = statusTop + with(density) { 12.dp.toPx() } + (with(density) { 52.dp.toPx() } - sizePx) / 2f
-
-    var x by remember(headerWidthPx, headerHeightPx) {
-        mutableStateOf((if (prefs.contains("fx")) prefs.getFloat("fx", 0f) * maxX else defX).coerceIn(0f, maxX))
-    }
-    var y by remember(headerWidthPx, headerHeightPx) {
-        mutableStateOf((if (prefs.contains("fy")) prefs.getFloat("fy", 0f) * maxY else defY).coerceIn(0f, maxY))
-    }
+    // Posisi = titik jangkar (di atas tombol chat baru) + geseran pengguna.
+    val animAnchor by androidx.compose.animation.animateOffsetAsState(
+        targetValue = anchor,
+        animationSpec = tween(260),
+        label = "robot_anchor"
+    )
+    val anchorNow by androidx.compose.runtime.rememberUpdatedState(animAnchor)
+    var dx by remember { mutableStateOf(prefs.getFloat("dx", 0f)) }
+    var dy by remember { mutableStateOf(prefs.getFloat("dy", 0f)) }
     var dragging by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (dragging) 1.14f else 1f, tween(140), label = "robot_drag_scale")
 
+    val x = (animAnchor.x + dx).coerceIn(0f, maxX)
+    val y = (animAnchor.y + dy).coerceIn(0f, maxY)
+
     Box(
         modifier = Modifier
-            .offset { IntOffset(x.let { kotlin.math.round(it).toInt() }, y.let { kotlin.math.round(it).toInt() }) }
+            .offset { IntOffset(kotlin.math.round(x).toInt(), kotlin.math.round(y).toInt()) }
             .size(robotSize)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(CircleShape)
@@ -739,16 +838,14 @@ private fun DraggableLnAiRobot(headerWidthPx: Int, headerHeightPx: Int, onOpenAi
                     onDragStart = { dragging = true },
                     onDragEnd = {
                         dragging = false
-                        prefs.edit()
-                            .putFloat("fx", if (maxX > 0f) x / maxX else 0f)
-                            .putFloat("fy", if (maxY > 0f) y / maxY else 0f)
-                            .apply()
+                        prefs.edit().putFloat("dx", dx).putFloat("dy", dy).apply()
                     },
                     onDragCancel = { dragging = false }
                 ) { change, drag ->
                     change.consume()
-                    x = (x + drag.x).coerceIn(0f, maxX)
-                    y = (y + drag.y).coerceIn(0f, maxY)
+                    val a = anchorNow
+                    dx = (a.x + dx + drag.x).coerceIn(0f, maxX) - a.x
+                    dy = (a.y + dy + drag.y).coerceIn(0f, maxY) - a.y
                 }
             }
             .testTag("ln_ai_robot"),

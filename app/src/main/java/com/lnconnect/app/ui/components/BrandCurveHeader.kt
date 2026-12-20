@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,18 +79,34 @@ fun BrandCurveHeader(
     )
 }
 
-/** Ikon status bar jadi putih selama layar ini tampil (karena latar atasnya hijau gelap), lalu dikembalikan. */
+/**
+ * Ikon status bar jadi putih selama layar ini tampil (karena latar atasnya hijau gelap).
+ * Saat keluar, ikon dikembalikan sesuai tema aplikasi (bukan nilai "sebelumnya" yang bisa
+ * salah akibat urutan transisi antar layar, yang bikin jam/notif jadi putih di header terang).
+ */
 @Composable
 fun LightStatusBarIcons() {
     val view = LocalView.current
     if (view.isInEditMode) return
-    DisposableEffect(view) {
+    val isDark = com.lnconnect.app.ui.theme.LNTheme.colors.isDark
+    DisposableEffect(view, isDark) {
         val window = (view.context as? Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        val previous = controller?.isAppearanceLightStatusBars
         controller?.isAppearanceLightStatusBars = false
         onDispose {
-            if (previous != null) controller?.isAppearanceLightStatusBars = previous
+            controller?.isAppearanceLightStatusBars = !isDark
         }
+    }
+}
+
+/** Paksa ikon status bar gelap/terang sesuai warna latar header layar ini. */
+@Composable
+fun StatusBarIconsForTheme() {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    val isDark = com.lnconnect.app.ui.theme.LNTheme.colors.isDark
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
     }
 }

@@ -135,6 +135,19 @@ fun AuthScreen(
 
     var focusedField by remember { mutableStateOf("") }
 
+    // Burung terbang saat login berhasil, lalu baru pindah ke Beranda.
+    var owlFlying by remember { mutableStateOf(false) }
+    val onAuthenticatedWithFlight: () -> Unit = {
+        owlFlying = true
+        scope.launch {
+            kotlinx.coroutines.delay(if (reducedMotion) 350 else 800)
+            onAuthenticated()
+        }
+    }
+    LaunchedEffect(uiState.buttonState, uiState.isRegisterMode) {
+        if (uiState.buttonState == ButtonMorphState.Success && !uiState.isRegisterMode) owlFlying = true
+    }
+
     var initialModeApplied by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!initialModeApplied) {
@@ -196,7 +209,8 @@ fun AuthScreen(
                     watching = focusedField == "username" || focusedField == "displayName",
                     secret = focusedField == "password",
                     peek = uiState.passwordVisible,
-                    sad = !uiState.formError.isNullOrBlank()
+                    sad = !uiState.formError.isNullOrBlank(),
+                    flying = owlFlying
                 )
                 Spacer(Modifier.height(spacing.xl))
 
@@ -329,7 +343,7 @@ fun AuthScreen(
                             keyboardActions = KeyboardActions(
                                 onGo = {
                                     focusManager.clearFocus()
-                                    viewModel.submit(onAuthenticated)
+                                    viewModel.submit(onAuthenticatedWithFlight)
                                 }
                             ),
                             modifier = Modifier
@@ -375,7 +389,7 @@ fun AuthScreen(
                             },
                             onClick = {
                                 focusManager.clearFocus()
-                                viewModel.submit(onAuthenticated)
+                                viewModel.submit(onAuthenticatedWithFlight)
                             },
                             enabled = uiState.rateLimitSeconds == null,
                             morphState = uiState.buttonState,
@@ -515,7 +529,7 @@ fun AuthScreen(
 
                 GradientPillButton(
                     text = stringResource(R.string.recovery_continue),
-                    onClick = { viewModel.finishRecoveryModal(onAuthenticated) },
+                    onClick = { viewModel.finishRecoveryModal(onAuthenticatedWithFlight) },
                     enabled = uiState.recoveryConfirmed,
                     modifier = Modifier.testTag("recovery_continue_button")
                 )
@@ -580,7 +594,7 @@ fun AuthScreen(
                 Spacer(Modifier.height(spacing.lg))
                 GradientPillButton(
                     text = "Reset Kata Sandi & Masuk",
-                    onClick = { viewModel.submitRecovery(onAuthenticated) },
+                    onClick = { viewModel.submitRecovery(onAuthenticatedWithFlight) },
                     morphState = if (uiState.recoverLoading) ButtonMorphState.Loading else ButtonMorphState.Idle,
                     modifier = Modifier.testTag("recover_submit_button")
                 )

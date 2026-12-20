@@ -23,6 +23,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.lnconnect.app.ui.components.AnimatedHeaderPhoto
 import com.lnconnect.app.ui.components.HeaderStyle
+import com.lnconnect.app.ui.components.StatusBarIconsForTheme
 import com.lnconnect.app.ui.components.PersonalWallpaper
 import androidx.compose.material.icons.rounded.Wallpaper
 import android.content.ClipData
@@ -207,6 +208,8 @@ fun ChatRoomScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showWallpaperSheet by rememberSaveable { mutableStateOf(false) }
     remember { HeaderStyle.load(context); PersonalWallpaper.load(context) }
+    // Header chat terang/gelap mengikuti tema: pastikan jam, sinyal, baterai tetap terbaca.
+    StatusBarIconsForTheme()
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var showDeleteSelected by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }

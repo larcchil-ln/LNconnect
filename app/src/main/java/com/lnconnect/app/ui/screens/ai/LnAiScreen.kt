@@ -303,24 +303,56 @@ private fun LnAiScreenContent(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) { pendingImage = uri; imageMode = false }
     }
-    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!spoken.isNullOrBlank()) {
-                if (viewModel.uiState.value.autoSpeak) viewModel.sendMessage(spoken) else prompt = spoken
+    // ---- Mengetik dengan suara langsung di kolom teks (gelombang), tanpa dialog Google ----
+    var dictating by remember { mutableStateOf(false) }
+    var dictLevel by remember { mutableStateOf(0f) }
+    var dictText by remember { mutableStateOf("") }
+    var dictBase by remember { mutableStateOf("") }
+    val dictation = remember {
+        LnAiDictation(
+            context = context,
+            languageTag = { viewModel.uiState.value.voiceLang },
+            onText = { dictText = it },
+            onLevel = { dictLevel = it },
+            onProblem = { msg ->
+                dictating = false
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
+        )
+    }
+    DisposableEffect(Unit) { onDispose { dictation.cancel() } }
+    fun beginDictation() {
+        viewModel.stopSpeaking()
+        dictBase = prompt
+        dictText = ""
+        dictLevel = 0f
+        dictating = true
+        dictation.start()
+    }
+    fun cancelDictation() {
+        dictation.cancel()
+        dictating = false
+    }
+    fun finishDictation() {
+        val spoken = dictation.stop().ifBlank { dictText }.trim()
+        dictating = false
+        if (spoken.isBlank()) return
+        val full = listOf(dictBase.trim(), spoken).filter { it.isNotEmpty() }.joinToString(" ")
+        if (viewModel.uiState.value.autoSpeak) {
+            viewModel.sendMessage(full, pendingImage)
+            prompt = ""; pendingImage = null
+        } else {
+            prompt = full
         }
     }
+    val dictPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) beginDictation()
+        else Toast.makeText(context, "Izin mikrofon diperlukan untuk mengetik dengan suara.", Toast.LENGTH_LONG).show()
+    }
     fun startMic() {
-        viewModel.stopSpeaking()
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, viewModel.uiState.value.voiceLang)
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Silakan bicara...")
-        }
-        try { micLauncher.launch(intent) } catch (e: ActivityNotFoundException) {
-            Toast.makeText(context, "Pengenalan suara tidak tersedia di HP ini.", Toast.LENGTH_LONG).show()
-        }
+        if (dictating) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) beginDictation()
+        else dictPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
     val voiceOpen by viewModel.voiceMode.open.collectAsStateWithLifecycle()
     val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -339,11 +371,13 @@ private fun LnAiScreenContent(
         screenResumed = true
         onPauseOrDispose { screenResumed = false }
     }
-    val shouldListenForLeo = state.wakeEnabled && screenResumed && (!voiceOpen || voicePaused) && state.speakingIndex < 0
+    val shouldListenForLeo = state.wakeEnabled && screenResumed && (!voiceOpen || voicePaused) && state.speakingIndex < 0 && !dictating
     LaunchedEffect(shouldListenForLeo) {
         if (shouldListenForLeo) viewModel.startWakeWord() else viewModel.stopWakeWord()
     }
     DisposableEffect(Unit) { onDispose { viewModel.stopWakeWord() } }
+    LaunchedEffect(screenResumed) { if (!screenResumed && dictating) finishDictation() }
+    LaunchedEffect(voiceOpen) { if (voiceOpen && dictating) cancelDictation() }
     val wakePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.setWakeWordEnabled(true)
         else Toast.makeText(context, "Izin mikrofon diperlukan untuk memanggil Leo.", Toast.LENGTH_LONG).show()
@@ -838,6 +872,14 @@ private fun LnAiScreenContent(
                         val showStop = state.isSending
                         val showMic = !showStop && !canSendNow && !imageMode
                         val enabledAction = showStop || showMic || canSendNow
+                        if (dictating) {
+                            LnAiDictationBar(
+                                level = dictLevel,
+                                liveText = dictText,
+                                onCancel = { cancelDictation() },
+                                onDone = { finishDictation() }
+                            )
+                        } else
                         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).animateContentSize()) {
                             BasicTextField(
                                 value = prompt,
@@ -847,7 +889,7 @@ private fun LnAiScreenContent(
                                     .fillMaxWidth()
                                     .padding(
                                         start = if (expanded) 12.dp else 48.dp,
-                                        end = if (expanded) 12.dp else 88.dp,
+                                        end = if (expanded) 12.dp else 92.dp,
                                         bottom = if (expanded) 50.dp else 0.dp
                                     ),
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
@@ -981,32 +1023,57 @@ private fun LnAiScreenContent(
                                         }
                                     }
                                 } else {
-                                    IconButton(onClick = { startMic() }, modifier = Modifier.size(40.dp)) {
-                                        Icon(Icons.Rounded.Mic, contentDescription = "Ketik dengan suara", tint = colors.textPrimary)
+                                    // Mic kecil: ketik dengan suara langsung di kolom (gelombang).
+                                    Box(
+                                        Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .clickable(enabled = !state.isSending) { startMic() },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Mic,
+                                            contentDescription = "Ketik dengan suara",
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                     }
                                 }
-                                IconButton(
-                                    onClick = {
-                                        when {
-                                            showStop -> viewModel.stopGenerating()
-                                            showMic -> openVoiceMode()
-                                            imageMode -> { viewModel.generateImage(prompt, pendingImage); prompt = ""; pendingImage = null }
-                                            else -> {
-                                                viewModel.sendMessage(prompt, pendingImage)
-                                                prompt = ""; pendingImage = null
+                                // Tombol aksi utama: mode suara / kirim / berhenti. Ukuran tetap, ikon ganti dengan halus.
+                                val actionKind = when {
+                                    showStop -> 0
+                                    showMic -> 1
+                                    else -> 2
+                                }
+                                Box(
+                                    Modifier
+                                        .padding(start = 4.dp)
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (enabledAction) Brush.linearGradient(listOf(colors.primaryEnd, colors.primaryStart))
+                                            else Brush.linearGradient(listOf(colors.primaryStart.copy(alpha = 0.4f), colors.primaryStart.copy(alpha = 0.4f)))
+                                        )
+                                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                                        .clickable(enabled = enabledAction) {
+                                            when {
+                                                showStop -> viewModel.stopGenerating()
+                                                showMic -> openVoiceMode()
+                                                imageMode -> { viewModel.generateImage(prompt, pendingImage); prompt = ""; pendingImage = null }
+                                                else -> {
+                                                    viewModel.sendMessage(prompt, pendingImage)
+                                                    prompt = ""; pendingImage = null
+                                                }
                                             }
-                                        }
-                                    },
-                                    enabled = enabledAction,
-                                    modifier = Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape).background(
-                                        if (enabledAction) Brush.linearGradient(listOf(colors.primaryEnd, colors.primaryStart))
-                                        else Brush.linearGradient(listOf(colors.primaryStart.copy(alpha = 0.4f), colors.primaryStart.copy(alpha = 0.4f)))
-                                    )
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    when {
-                                        showStop -> Icon(Icons.Rounded.Stop, contentDescription = "Hentikan", tint = Color.White)
-                                        showMic -> Icon(Icons.Rounded.GraphicEq, contentDescription = "Mode suara", tint = Color.White)
-                                        else -> Icon(Icons.Rounded.ArrowUpward, contentDescription = "Kirim", tint = Color.White)
+                                    Crossfade(targetState = actionKind, label = "ai_action_icon") { kind ->
+                                        when (kind) {
+                                            0 -> Icon(Icons.Rounded.Stop, contentDescription = "Hentikan", tint = Color.White, modifier = Modifier.size(22.dp))
+                                            1 -> Icon(Icons.Rounded.GraphicEq, contentDescription = "Mode suara", tint = Color.White, modifier = Modifier.size(22.dp))
+                                            else -> Icon(Icons.Rounded.ArrowUpward, contentDescription = "Kirim", tint = Color.White, modifier = Modifier.size(22.dp))
+                                        }
                                     }
                                 }
                             }
