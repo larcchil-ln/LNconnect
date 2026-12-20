@@ -831,6 +831,8 @@ aiRoutes.post("/ai/chat/stream", async (c) => {
         if (intent) {
           const label = intent.kind === "weather"
             ? `Mencari cuaca${intent.location ? ` di ${intent.location}` : liveInfo.note ? ` di ${liveInfo.note} (lokasi terakhir)` : ""}`
+            : intent.kind === "movies" ? "Mencari film yang sedang tayang"
+            : intent.kind === "streaming" ? "Mencari tontonan populer"
             : intent.news ? "Mencari berita terbaru" : "Mencari informasi di web";
           await step("search", label, "active");
           live = await liveContextFor(env, userId, liveInfo.text);
