@@ -1,5 +1,8 @@
 package com.lnconnect.app.ui.screens.home
 
+import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.ui.graphics.drawscope.rotate
+
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.drawWithContent
@@ -722,7 +725,7 @@ private fun AskLnAiButton(onClick: () -> Unit, compact: Boolean = false) {
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(pill)
             .drawBehind {
-                androidx.compose.ui.graphics.drawscope.rotate(spinV) {
+                rotate(spinV) {
                     drawCircle(brush = sweep, radius = kotlin.math.max(size.width, size.height))
                 }
             }
@@ -811,7 +814,7 @@ private fun DraggableLnAiRobot(
     val maxY = (screenHeightPx - sizePx).coerceAtLeast(0f)
 
     // Posisi = titik jangkar (di atas tombol chat baru) + geseran pengguna.
-    val animAnchor by androidx.compose.animation.animateOffsetAsState(
+    val animAnchor by animateOffsetAsState(
         targetValue = anchor,
         animationSpec = tween(260),
         label = "robot_anchor"
