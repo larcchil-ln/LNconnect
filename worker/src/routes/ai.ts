@@ -1004,53 +1004,89 @@ async function extractImageBase64(result: unknown): Promise<string> {
   return "";
 }
 
+
+/** Cari teks yang HARUS tertulis di gambar, mis. 'tulisan NANA' atau 'bertuliskan "Halo"'. */
+function extractWantedText(prompt: string): string | null {
+  const quoted = prompt.match(/["“”'‘’]([^"“”'‘’]{1,60})["“”'‘’]/);
+  if (quoted) return quoted[1].trim();
+  const m = prompt.match(/\b(?:tulisan|bertuliskan|bertulisan|teks|text|kata|kalimat|caption|writing|saying|that says|with the text)\s+([^,.\n]{1,60})/i);
+  return m ? m[1].replace(/\b(di|pada|dengan|yang|dan|and|on|in)\b.*$/i, "").trim() || null : null;
+}
+
+/**
+ * Rapikan prompt gambar: terjemahkan ke bahasa Inggris (model gambar jauh lebih paham) dan pertahankan
+ * teks yang diminta PERSIS apa adanya. Bila gagal, pakai prompt asli.
+ */
+async function refineImagePrompt(env: Env, prompt: string): Promise<{ english: string; wantedText: string | null }> {
+  const wantedText = extractWantedText(prompt);
+  try {
+    const result = await runChatModel(env, AI_MODEL, {
+      messages: [
+        { role: "system", content: "You rewrite image requests (often Indonesian) into one detailed English prompt for an image generator. Keep EVERY element the user asked for (subjects, colors, style, count, background). If the user wants words or letters in the image, write them as: the text \"EXACT TEXT\" clearly legible, large, correctly spelled, copied character for character without translating. Do not add elements the user did not ask for. Output ONLY the prompt, no quotes around it, no explanation." },
+        { role: "user", content: JSON.stringify(prompt) }
+      ],
+      max_tokens: 300, temperature: 0.2,
+      choice: findModelOption("gemini-flash-lite")
+    });
+    const out = extractAnswer(result).trim().replace(/^["“]|["”]$/g, "");
+    if (out.length >= 10 && out.length <= 1500) return { english: out, wantedText };
+  } catch (error) {
+    console.error("Rapikan prompt gambar gagal:", error instanceof Error ? error.message : "unknown");
+  }
+  return { english: prompt, wantedText };
+}
+
 const GEMINI_IMAGE_DEFAULT_MODEL = "gemini-2.5-flash-image";
 
 /**
  * Buat gambar dengan Gemini (endpoint native generateContent). Dicoba maksimal 2 kali:
  * kali kedua dengan perintah yang lebih tegas bila model hanya membalas teks. null = gagal (pemanggil jatuh ke Workers AI).
  */
-async function geminiImage(env: Env, prompt: string, source?: { base64: string; mime: string } | null): Promise<{ base64: string; mime: string } | null> {
+async function geminiImage(env: Env, prompt: string, source?: { base64: string; mime: string } | null, wantedText?: string | null): Promise<{ base64: string; mime: string } | null> {
   const key = env.GEMINI_API_KEY?.trim();
-  if (!key) return null;
-  const model = env.GEMINI_IMAGE_MODEL?.trim() || GEMINI_IMAGE_DEFAULT_MODEL;
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  if (!key) { console.error("Gambar: GEMINI_API_KEY tidak terbaca worker, jatuh ke Flux (tidak bisa menulis teks)."); return null; }
+  // Model utama dulu, lalu cadangan (nama model Google sering berganti / kuotanya terpisah).
+  const models = [...new Set([env.GEMINI_IMAGE_MODEL?.trim() || GEMINI_IMAGE_DEFAULT_MODEL, "gemini-2.5-flash-image", "gemini-3-pro-image-preview"])];
+  const textRule = wantedText ? ` The image MUST contain the exact text "${wantedText}", spelled exactly like that, large and clearly legible.` : "";
   const attempts = source
-    ? [`Edit the provided image according to this instruction, keep the same subject and composition unless told otherwise: ${prompt}`,
-       `Return an edited version of the provided image as an image (do not reply with text only). Instruction: ${prompt}`]
-    : [prompt, `Generate an image (do not reply with text only) of: ${prompt}`];
-  for (const text of attempts) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 45_000);
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: source ? [{ inlineData: { mimeType: source.mime, data: source.base64 } }, { text }] : [{ text }] }],
-          generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
-        }),
-        signal: ctrl.signal
-      });
-      if (!res.ok) {
-        const detail = (await res.text().catch(() => "")).slice(0, 300);
-        console.error(`Gemini gambar gagal (${res.status}):`, detail);
-        if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404 || res.status === 429) return null; // percuma diulang
-        continue;
+    ? [`Edit the provided image according to this instruction, keep the same subject and composition unless told otherwise: ${prompt}${textRule}`,
+       `Return an edited version of the provided image as an image (do not reply with text only). Instruction: ${prompt}${textRule}`]
+    : [`${prompt}${textRule}`, `Generate an image (do not reply with text only) of: ${prompt}${textRule}`];
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    for (const text of attempts) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 45_000);
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: source ? [{ inlineData: { mimeType: source.mime, data: source.base64 } }, { text }] : [{ text }] }],
+            generationConfig: { responseModalities: ["TEXT", "IMAGE"] }
+          }),
+          signal: ctrl.signal
+        });
+        if (!res.ok) {
+          const detail = (await res.text().catch(() => "")).slice(0, 300);
+          console.error(`Gemini gambar (${model}) gagal (${res.status}):`, detail);
+          if ([400, 401, 403, 404, 429].includes(res.status)) break; // percuma diulang; coba model berikutnya
+          continue;
+        }
+        const json = await res.json() as any;
+        const parts: any[] = json?.candidates?.[0]?.content?.parts ?? [];
+        const img = parts.find((part) => (part?.inlineData ?? part?.inline_data)?.data);
+        const inline = img?.inlineData ?? img?.inline_data;
+        if (inline?.data) {
+          console.log(`Gambar dibuat oleh Gemini (${model})`);
+          return { base64: String(inline.data), mime: String(inline.mimeType ?? inline.mime_type ?? "image/png") };
+        }
+        console.error(`Gemini gambar (${model}): tidak ada gambar di balasan:`, JSON.stringify(json?.candidates?.[0]?.finishReason ?? json?.promptFeedback ?? "").slice(0, 200));
+      } catch (error) {
+        console.error(`Gemini gambar (${model}) error:`, error instanceof Error ? error.message : "unknown");
+      } finally {
+        clearTimeout(timer);
       }
-      const json = await res.json() as any;
-      const parts: any[] = json?.candidates?.[0]?.content?.parts ?? [];
-      const img = parts.find((part) => (part?.inlineData ?? part?.inline_data)?.data);
-      const inline = img?.inlineData ?? img?.inline_data;
-      if (inline?.data) {
-        console.log(`Gambar dibuat oleh Gemini (${model})`);
-        return { base64: String(inline.data), mime: String(inline.mimeType ?? inline.mime_type ?? "image/png") };
-      }
-      console.error("Gemini gambar: tidak ada gambar di balasan:", JSON.stringify(json?.candidates?.[0]?.finishReason ?? json?.promptFeedback ?? "").slice(0, 200));
-    } catch (error) {
-      console.error("Gemini gambar error:", error instanceof Error ? error.message : "unknown");
-    } finally {
-      clearTimeout(timer);
     }
   }
   return null;
@@ -1089,7 +1125,8 @@ aiRoutes.post("/ai/image", async (c) => {
   const source = parsed.data.image_base64
     ? { base64: parsed.data.image_base64.replace(/^data:[^,]*,/, ""), mime: parsed.data.image_mime ?? "image/jpeg" }
     : null;
-  const gemini = await geminiImage(c.env, parsed.data.prompt, source);
+  const refined = source ? { english: parsed.data.prompt, wantedText: extractWantedText(parsed.data.prompt) } : await refineImagePrompt(c.env, parsed.data.prompt);
+  const gemini = await geminiImage(c.env, refined.english, source, refined.wantedText);
   // Mengedit foto hanya bisa lewat model Gemini gambar (Flux di Workers AI tidak menerima foto sumber).
   if (source && !gemini) {
     return c.json({ error: "edit_unavailable", message: "Edit gambar sedang tidak tersedia. Coba lagi sebentar atau ubah instruksinya." }, 503);
@@ -1099,13 +1136,21 @@ aiRoutes.post("/ai/image", async (c) => {
   try {
     const ai = c.env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
     console.log("Gambar dibuat oleh Workers AI (Flux)");
-    const result = await ai.run(IMAGE_MODEL, { prompt: parsed.data.prompt, steps: 6 });
+    // Flux tidak bisa menulis huruf dengan benar, jadi teks tidak dipaksakan di prompt (hasilnya malah acak).
+    const fluxPrompt = refined.wantedText
+      ? refined.english.replace(/[^.]*\b(text|writing|letters|words)\b[^.]*\.?/gi, "").trim() || refined.english
+      : refined.english;
+    const result = await ai.run(IMAGE_MODEL, { prompt: fluxPrompt, steps: 8 });
     const imageBase64 = await extractImageBase64(result);
     if (!imageBase64) {
       console.error("LN AI image empty, raw:", JSON.stringify(result).slice(0, 300));
       return c.json({ error: "empty_ai_response", message: "Gambar belum berhasil dibuat. Coba deskripsi lain." }, 502);
     }
-    return c.json({ image_base64: imageBase64, mime: "image/jpeg", ...(await persistImage(imageBase64, "image/jpeg")) });
+    return c.json({
+      image_base64: imageBase64, mime: "image/jpeg",
+      ...(refined.wantedText ? { notice: `Pembuat gambar utama sedang sibuk, jadi tulisan "${refined.wantedText}" belum bisa dimasukkan. Coba lagi sebentar lagi.` } : {}),
+      ...(await persistImage(imageBase64, "image/jpeg"))
+    });
   } catch (error) {
     const detail = error instanceof Error ? error.message : "unknown";
     console.error("LN AI image failed:", detail);
