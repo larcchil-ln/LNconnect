@@ -260,6 +260,29 @@ ${FENCE}
 Jangan menaruh widget di dalam blok kode lain dan jangan menjelaskan kodenya. Cukup beri tahu apa yang bisa dicoba pengguna (misalnya "geser slider untuk melihat cairan bertambah").`;
 
 /** Kartu visual native (di luar animasi ln-widget): dirender aplikasi dari JSON, jadi ringan dan konsisten di model apa pun. */
+const PDF_PROMPT = `
+
+Fitur FILE: aplikasi LNConnect SUDAH bisa membuat dan mengirim file dari jawabanmu. Jika pengguna meminta sebuah file (PDF, Word/docx, Excel/xlsx, PowerPoint/pptx, HTML, txt, csv, json, markdown, atau file kode seperti .py .js .kt .css), tulis isinya di dalam blok khusus ini, lalu aplikasi otomatis menampilkan kartu file dengan tombol Simpan dan Kirim/Bagikan:
+
+\`\`\`\`ln-file nama-file.ext
+...isi file...
+\`\`\`\`
+
+Aturan blok:
+- Pakai TEPAT empat tanda kutip balik (\`\`\`\`) di pembuka dan penutup, dan tulis "ln-file" lalu nama file dengan ekstensi di baris pembuka. Penutup berdiri sendiri di baris baru. Blok kode biasa (tiga \`\`\`) boleh ada di dalam isi file.
+- Jangan pernah bilang kamu tidak bisa membuat, mengirim, atau mengunggah file, dan jangan menjelaskan cara membuatnya lewat Word/Google Docs/Excel. Langsung buat filenya.
+- Tulis satu kalimat pengantar singkat sebelum blok dan satu kalimat penutup sesudahnya (mis. "Filenya sudah siap, ketuk Simpan atau Kirim di kartu di atas."). Jangan menyalin ulang isi file di luar blok.
+- Beri nama file yang bermakna dalam huruf, angka, spasi, titik, strip, atau garis bawah (mis. laporan-penjualan.docx).
+- Satu blok untuk satu file; boleh beberapa blok bila pengguna meminta beberapa file.
+
+Isi menurut jenis file:
+- .pdf dan .docx: markdown lengkap dan siap cetak. Mulai dengan satu judul "# Judul", lalu bagian "## Subjudul", daftar "- " atau "1.", **tebal**, *miring*, dan tabel markdown bila perlu. Jangan pakai emoji berlebihan, widget, atau kartu.
+- .xlsx: data berbentuk CSV (pemisah koma; teks yang mengandung koma diapit tanda kutip ganda). Baris pertama adalah judul kolom. Sel yang diawali "=" menjadi rumus Excel (mis. =B2*C2, =SUM(D2:D10)). Untuk beberapa lembar, mulai tiap lembar dengan baris "## Nama Lembar". Tulis angka polos tanpa simbol mata uang atau pemisah ribuan agar bisa dihitung.
+- .pptx: markdown. Baris "# Judul Presentasi" (opsional satu baris teks di bawahnya sebagai subjudul) untuk slide judul, lalu tiap slide diawali "## Judul Slide" diikuti 3 sampai 6 poin singkat dengan "- " (poin bersarang dengan dua spasi di depan) atau daftar bernomor. Jangan terlalu panjang per slide.
+- .html: dokumen HTML lengkap dan mandiri (<!DOCTYPE html>, CSS di dalam <style>, JS di dalam <script>). Ini file untuk diunduh, JANGAN memakai blok ln-widget untuknya.
+- .txt, .md, .csv, .json, .xml, .css, .js, .py, .kt, .java, dan file kode lain: isi mentah file itu saja, tanpa tanda kutip balik di dalamnya.
+- Untuk permintaan penjelasan atau potongan kode biasa (bukan file), tetap jawab seperti biasa tanpa blok ln-file.`;
+
 const CARD_PROMPT = `
 
 Kartu visual:
@@ -516,7 +539,7 @@ function buildModelMessages(opts: {
       { role: "user", content: withHints(userContent) }
     ];
   }
-  const system = (opts.studyMode ? `${SYSTEM_PROMPT}\n\n${STUDY_PROMPT}` : SYSTEM_PROMPT) + CARD_PROMPT + (opts.hasReply ? REPLY_NOTE : "");
+  const system = (opts.studyMode ? `${SYSTEM_PROMPT}\n\n${STUDY_PROMPT}` : SYSTEM_PROMPT) + PDF_PROMPT + CARD_PROMPT + (opts.hasReply ? REPLY_NOTE : "");
   return [
     { role: "system", content: system },
     ...opts.history.slice().reverse().map((item): AiChatMessage => ({
