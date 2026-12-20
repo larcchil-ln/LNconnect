@@ -181,26 +181,12 @@ fun LnAiOwl(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                0.0f to Color.Black,
-                                0.70f to Color.Black,
-                                1.0f to Color.Transparent,
-                                center = center,
-                                radius = this.size.minDimension * 0.625f
-                            ),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
             )
             Canvas(Modifier.fillMaxSize()) {
                 val w = this.size.width
                 val closed = maxOf(blink.value, joy.value)
 
-                val bubble = Offset(w * 0.855f, w * 0.20f)
+                val bubble = Offset(w * 0.905f, w * 0.31f)
                 drawCircle(
                     color = OwlGlow.copy(alpha = (1f - ring) * 0.35f),
                     radius = w * (0.09f + 0.07f * ring),
@@ -210,8 +196,8 @@ fun LnAiOwl(
 
                 if (closed > 0.01f) {
                     val eyes = listOf(
-                        Triple(0.375f, 0.330f, 0.078f),
-                        Triple(0.618f, 0.288f, 0.066f)
+                        Triple(0.372f, 0.317f, 0.077f),
+                        Triple(0.614f, 0.293f, 0.066f)
                     )
                     eyes.forEach { (fx, fy, fr) ->
                         val cx = w * fx

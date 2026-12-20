@@ -79,20 +79,6 @@ fun LoginMascot(typedLength: Int, watching: Boolean, secret: Boolean, peek: Bool
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            0.0f to Color.Black,
-                            0.70f to Color.Black,
-                            1.0f to Color.Transparent,
-                            center = center,
-                            radius = this.size.minDimension * 0.625f
-                        ),
-                        blendMode = BlendMode.DstIn
-                    )
-                }
         )
         Canvas(Modifier.fillMaxSize()) {
             val w = this.size.width
@@ -100,8 +86,8 @@ fun LoginMascot(typedLength: Int, watching: Boolean, secret: Boolean, peek: Bool
             val closed = maxOf(cover, droop * 0.4f)
             if (closed > 0.01f) {
                 val eyes = listOf(
-                    Triple(0.375f, 0.330f, 0.078f),
-                    Triple(0.618f, 0.288f, 0.066f)
+                    Triple(0.372f, 0.317f, 0.077f),
+                    Triple(0.614f, 0.293f, 0.066f)
                 )
                 eyes.forEach { (fx, fy, fr) ->
                     val cx = w * fx
