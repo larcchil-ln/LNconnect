@@ -13,6 +13,8 @@ import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.AbsoluteSizeSpan
+import android.text.style.LeadingMarginSpan
+import android.text.style.TypefaceSpan
 import android.text.style.StyleSpan
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -246,7 +248,7 @@ object PdfTools {
     }
 
     /** Tulis teks ke PDF A4 baru (otomatis berhalaman-halaman) ke [out]. */
-    fun writePdf(out: OutputStream, title: String, text: String) {
+    fun writePdf(out: OutputStream, title: String, text: String, markdown: Boolean = false) {
         val pageW = 595
         val pageH = 842
         val margin = 56
@@ -261,7 +263,7 @@ object PdfTools {
             setSpan(StyleSpan(Typeface.BOLD), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(AbsoluteSizeSpan(16, false), 0, title.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             append("\n\n")
-            append(text)
+            if (markdown) append(markdownToSpannable(text)) else append(text)
         }
         val layout = StaticLayout.Builder.obtain(full, 0, full.length, bodyPaint, contentW)
             .setLineSpacing(3f, 1f)
@@ -297,6 +299,118 @@ object PdfTools {
         }
     }
 
-    fun toBytes(title: String, text: String): ByteArray =
-        ByteArrayOutputStream().also { writePdf(it, title, text) }.toByteArray()
+    fun toBytes(title: String, text: String, markdown: Boolean = false): ByteArray =
+        ByteArrayOutputStream().also { writePdf(it, title, text, markdown) }.toByteArray()
+
+    /** Judul dokumen dari jawaban AI: baris "# Judul" pertama, atau kalimat pertama (maks 60 karakter). */
+    fun titleFromMarkdown(markdown: String, fallback: String = "Dokumen LN AI"): String {
+        val h = markdown.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("#") }
+            ?.trimStart('#')?.trim()?.replace("*", "")
+        val raw = h?.takeIf { it.isNotBlank() }
+            ?: markdown.lineSequence().map { it.trim().trimStart('#', '-', '*', ' ') }.firstOrNull { it.length >= 4 }?.replace("*", "")
+        return (raw ?: fallback).take(60).trim().ifEmpty { fallback }
+    }
+
+    /** Nama file aman dari judul. */
+    fun safeFileName(title: String): String =
+        title.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifEmpty { "dokumen" }.take(60)
+
+    /**
+     * Ubah markdown jawaban AI (judul #, **tebal**, *miring*, `kode`, daftar, tabel, blok kode, garis ---)
+     * menjadi teks berformat untuk PDF.
+     */
+    internal fun markdownToSpannable(md: String): CharSequence {
+        val out = SpannableStringBuilder()
+        var inCode = false
+        val lines = md.replace("\r\n", "\n").replace('\r', '\n').split("\n")
+        fun addInline(raw: String) {
+            var i = 0
+            while (i < raw.length) {
+                when {
+                    raw.startsWith("**", i) || raw.startsWith("__", i) -> {
+                        val tag = raw.substring(i, i + 2)
+                        val end = raw.indexOf(tag, i + 2)
+                        if (end > i + 2) {
+                            val st = out.length
+                            out.append(raw.substring(i + 2, end))
+                            out.setSpan(StyleSpan(Typeface.BOLD), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            i = end + 2
+                        } else { out.append(raw[i]); i++ }
+                    }
+                    raw[i] == '*' && i + 1 < raw.length && raw[i + 1] != ' ' -> {
+                        val end = raw.indexOf('*', i + 1)
+                        if (end > i + 1) {
+                            val st = out.length
+                            out.append(raw.substring(i + 1, end))
+                            out.setSpan(StyleSpan(Typeface.ITALIC), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            i = end + 1
+                        } else { out.append(raw[i]); i++ }
+                    }
+                    raw[i] == '`' -> {
+                        val end = raw.indexOf('`', i + 1)
+                        if (end > i + 1) {
+                            val st = out.length
+                            out.append(raw.substring(i + 1, end))
+                            out.setSpan(TypefaceSpan("monospace"), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            i = end + 1
+                        } else { out.append(raw[i]); i++ }
+                    }
+                    else -> { out.append(raw[i]); i++ }
+                }
+            }
+        }
+        for (rawLine in lines) {
+            val line = rawLine.trimEnd()
+            val t = line.trim()
+            if (t.startsWith("```")) { inCode = !inCode; continue }
+            if (inCode) {
+                val st = out.length
+                out.append(line).append('\n')
+                out.setSpan(TypefaceSpan("monospace"), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                out.setSpan(AbsoluteSizeSpan(10, false), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                continue
+            }
+            val start = out.length
+            when {
+                t.isEmpty() -> { out.append('\n'); continue }
+                Regex("^(-{3,}|\\*{3,}|_{3,})$").matches(t) -> { out.append("────────────────────────").append('\n'); continue }
+                t.startsWith("#") -> {
+                    val level = t.takeWhile { it == '#' }.length.coerceIn(1, 4)
+                    val size = when (level) { 1 -> 15; 2 -> 13; 3 -> 12; else -> 11 }
+                    out.append('\n')
+                    val st = out.length
+                    addInline(t.trimStart('#').trim())
+                    out.setSpan(StyleSpan(Typeface.BOLD), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    out.setSpan(AbsoluteSizeSpan(size, false), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    out.append('\n')
+                    continue
+                }
+                Regex("^[-*•]\\s+.*").matches(t) -> {
+                    val indent = (line.length - line.trimStart().length) / 2 * 14
+                    out.append("•  ")
+                    addInline(t.drop(1).trim())
+                    out.setSpan(LeadingMarginSpan.Standard(6 + indent, 20 + indent), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                Regex("^\\d+[.)]\\s+.*").matches(t) -> {
+                    val num = t.substringBefore(' ')
+                    out.append("$num ")
+                    addInline(t.substringAfter(' ').trim())
+                    out.setSpan(LeadingMarginSpan.Standard(6, 22), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                t.startsWith("|") && t.endsWith("|") -> {
+                    if (Regex("^\\|[\\s:|-]+\\|$").matches(t)) continue
+                    val cells = t.trim('|').split("|").map { it.trim() }
+                    addInline(cells.joinToString("   |   "))
+                }
+                t.startsWith(">") -> {
+                    addInline(t.trimStart('>').trim())
+                    out.setSpan(StyleSpan(Typeface.ITALIC), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    out.setSpan(LeadingMarginSpan.Standard(14, 14), start, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                else -> addInline(t)
+            }
+            out.append('\n')
+        }
+        return out
+    }
 }
