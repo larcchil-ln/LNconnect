@@ -31,4 +31,19 @@ class PdfToolsTest {
         assertTrue(chunks.all { it.length <= 3100 })
         assertEquals(text.replace(Regex("\\s+"), ""), chunks.joinToString("").replace(Regex("\\s+"), ""))
     }
+
+    @Test
+    fun titleFromMarkdown_usesFirstHeading() {
+        assertEquals("Tips Tidur Nyenyak", PdfTools.titleFromMarkdown("Berikut dokumennya:\n\n# **Tips Tidur Nyenyak**\n\n- satu"))
+    }
+
+    @Test
+    fun titleFromMarkdown_fallsBackToFirstSentence() {
+        assertEquals("Minum air putih secukupnya", PdfTools.titleFromMarkdown("- Minum air putih secukupnya\n- Tidur teratur"))
+    }
+
+    @Test
+    fun safeFileName_removesUnsafeCharacters() {
+        assertEquals("Tips_ Tidur_", PdfTools.safeFileName("Tips/ Tidur?"))
+    }
 }
