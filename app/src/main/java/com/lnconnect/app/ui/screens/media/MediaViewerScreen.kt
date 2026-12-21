@@ -135,6 +135,7 @@ fun MediaViewerScreen(
         EntryPointAccessors.fromApplication(context.applicationContext, MediaViewerEntryPoint::class.java)
     }
 
+    DisposableEffect(isViewOnce) { val w = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.window; if (isViewOnce) w?.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE); onDispose { if (isViewOnce) w?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) } }
     DisposableEffect(messageId, isViewOnce, isIncoming) {
         onDispose {
             if (isViewOnce && isIncoming && messageId.isNotBlank()) {
