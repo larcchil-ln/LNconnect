@@ -961,6 +961,21 @@ class ChatRoomViewModel @Inject constructor(
         }
     }
 
+    fun importStickerFiles(uris: List<Uri>) = runStickerImport { stickerStore.importStickers(uris) }
+
+    fun importStickerFolder(tree: Uri) = runStickerImport { stickerStore.importStickersFromFolder(tree) }
+
+    private fun runStickerImport(block: suspend () -> Int) {
+        viewModelScope.launch {
+            localFlagsFlow.update { it.copy(isPreparingMedia = true) }
+            val message = runCatching { block() }.fold(
+                { if (it > 0) "$it stiker diimpor" else "Tidak ada stiker yang bisa diimpor" },
+                { it.message ?: "Gagal mengimpor stiker." }
+            )
+            localFlagsFlow.update { it.copy(isPreparingMedia = false, snackbarMessage = message) }
+        }
+    }
+
     fun importStickerZip(uri: Uri) {
         viewModelScope.launch {
             localFlagsFlow.update { it.copy(isPreparingMedia = true) }

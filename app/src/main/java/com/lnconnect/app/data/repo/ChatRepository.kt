@@ -750,11 +750,27 @@ class ChatRepository @Inject constructor(
         )
     }
 
+    private suspend fun rawAvatarFile(uri: Uri): Pair<java.io.File, String>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val type = com.lnconnect.app.data.media.rawAvatarType(context, uri) ?: return@withContext null
+        val file = java.io.File.createTempFile("avatar_", ".$type", context.cacheDir)
+        context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+            ?: error("Tidak dapat membaca gambar.")
+        file to "image/$type"
+    }
+
     suspend fun uploadAvatar(uri: Uri): ApiResult<String> {
         return try {
-            val prepared = mediaHelper.prepareCompressedImage(uri, maxEdgePx = 720, quality = 85)
-            val resp = uploadSingleFile(prepared.file, prepared.mime, kind = "avatar", chatId = null)
-            prepared.file.delete()
+            // Stiker dan GIF/WebP beranimasi diunggah apa adanya supaya animasi/transparansi tidak hilang.
+            val raw = rawAvatarFile(uri)
+            if (raw != null && raw.first.length() > 2 * 1024 * 1024) {
+                raw.first.delete()
+                return ApiResult.Error("Ukuran GIF/stiker maksimal 2 MB.")
+            }
+            val prepared = if (raw == null) mediaHelper.prepareCompressedImage(uri, maxEdgePx = 720, quality = 85) else null
+            val file = raw?.first ?: prepared!!.file
+            val mime = raw?.second ?: prepared!!.mime
+            val resp = uploadSingleFile(file, mime, kind = "avatar", chatId = null)
+            file.delete()
             val body = resp.body()
             if (resp.isSuccessful && body != null) {
                 when (val prof = authRepository.updateProfile(avatarKey = body.key)) {

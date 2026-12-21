@@ -35,6 +35,7 @@ data class HomeUiState(
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    private val stickerStore: com.lnconnect.app.data.media.StickerStore,
     private val authRepository: AuthRepository,
     private val chatRepository: ChatRepository,
     private val preferencesStore: PreferencesStore
@@ -70,6 +71,13 @@ class HomeViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = HomeUiState()
     )
+
+    val builtInStickers = stickerStore.builtInStickers
+    val customStickers = stickerStore.customStickers
+
+    init {
+        viewModelScope.launch { runCatching { stickerStore.ensureInitialized() } }
+    }
 
     fun uploadAvatar(uri: Uri) {
         viewModelScope.launch {

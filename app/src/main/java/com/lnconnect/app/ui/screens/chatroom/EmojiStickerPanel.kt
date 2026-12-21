@@ -73,6 +73,8 @@ fun EmojiStickerPanel(
     onOpenStickerMaker: () -> Unit,
     onImportStickerImage: () -> Unit,
     onImportStickerZip: () -> Unit,
+    onImportStickerFiles: () -> Unit,
+    onImportStickerFolder: () -> Unit,
     onDeleteCustomSticker: (StickerItem) -> Unit
 ) {
     val colors = LNTheme.colors
@@ -192,6 +194,25 @@ fun EmojiStickerPanel(
                             label = "Impor ZIP",
                             tag = "sticker_import_zip_btn",
                             onClick = onImportStickerZip,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StickerToolChip(
+                            icon = Icons.Rounded.AddPhotoAlternate,
+                            label = "Pilih Stiker WA",
+                            tag = "sticker_import_files_btn",
+                            onClick = onImportStickerFiles,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StickerToolChip(
+                            icon = Icons.Rounded.FolderZip,
+                            label = "Impor Folder",
+                            tag = "sticker_import_folder_btn",
+                            onClick = onImportStickerFolder,
                             modifier = Modifier.weight(1f)
                         )
                     }

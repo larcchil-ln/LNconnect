@@ -1,5 +1,6 @@
 package com.lnconnect.app.ui.screens.home
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.ui.graphics.drawscope.rotate
 
@@ -198,13 +199,50 @@ fun HomeScreen(
     var robotAnchor by remember { mutableStateOf<Offset?>(null) }
     val hazeState = remember { HazeState() }
 
+    val context = LocalContext.current
     var cropUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            cropUri = uri
+            if (com.lnconnect.app.data.media.rawAvatarType(context, uri) != null) viewModel.uploadAvatar(uri)
+            else cropUri = uri
         }
+    }
+    var showAvatarSource by remember { mutableStateOf(false) }
+    if (showAvatarSource) {
+        val builtIn by viewModel.builtInStickers.collectAsState()
+        val custom by viewModel.customStickers.collectAsState()
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showAvatarSource = false },
+            title = { androidx.compose.material3.Text("Foto profil") },
+            text = {
+                androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(4),
+                    modifier = androidx.compose.ui.Modifier.height(280.dp)
+                ) {
+                    val stickers = custom + builtIn
+                    items(stickers.size) { index ->
+                        coil.compose.AsyncImage(
+                            model = stickers[index].file,
+                            contentDescription = stickers[index].label,
+                            modifier = androidx.compose.ui.Modifier.size(64.dp).clickable {
+                                showAvatarSource = false
+                                viewModel.uploadAvatar(android.net.Uri.fromFile(stickers[index].file))
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showAvatarSource = false
+                    avatarPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                }) { androidx.compose.material3.Text("Galeri / GIF") }
+            }
+        )
     }
     cropUri?.let { source ->
         AvatarCropDialog(source, onDismiss = { cropUri = null }) {
@@ -443,9 +481,7 @@ fun HomeScreen(
                                 ProfileSettingsPane(
                                     uiState = uiState,
                                     onChangeAvatar = {
-                                        avatarPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        showAvatarSource = true
                                     },
                                     onSelectTheme = viewModel::setThemeMode,
                                     onSelectAccent = viewModel::setAccentPreset,

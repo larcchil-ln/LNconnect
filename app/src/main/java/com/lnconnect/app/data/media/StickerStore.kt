@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.lnconnect.app.data.api.MediaMeta
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -145,6 +146,47 @@ class StickerStore @Inject constructor(
         )
     }
 
+    /** Impor banyak file stiker sekaligus (mis. dipilih dari folder stiker WhatsApp). */
+    suspend fun importStickers(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
+        var count = 0
+        uris.take(MAX_FOLDER_IMPORT).forEach { uri ->
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    // Baca maksimal MAX_ENTRY_BYTES + 1 supaya file raksasa tidak menghabiskan memori.
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var read = input.read(buffer)
+                    while (read != -1 && out.size() <= MAX_ENTRY_BYTES) {
+                        out.write(buffer, 0, read)
+                        read = input.read(buffer)
+                    }
+                    if (out.size() <= MAX_ENTRY_BYTES && saveNormalizedStickerBytes(out.toByteArray(), "wa") != null) count++
+                }
+            }
+        }
+        if (count > 0) reloadStickers()
+        count
+    }
+
+    /** Impor semua gambar di folder pilihan pengguna, terbaru lebih dulu (tidak masuk subfolder). */
+    suspend fun importStickersFromFolder(tree: Uri): Int = withContext(Dispatchers.IO) {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        )
+        val found = mutableListOf<Pair<Long, Uri>>()
+        context.contentResolver.query(children, columns, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(1)?.lowercase(Locale.US) ?: continue
+                if (name.substringAfterLast('.') !in setOf("webp", "png", "gif")) continue
+                found += cursor.getLong(2) to DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+            }
+        }
+        importStickers(found.sortedByDescending { it.first }.map { it.second })
+    }
+
     suspend fun importStickersFromZip(uri: Uri): Int = withContext(Dispatchers.IO) {
         var importedCount = 0
         context.contentResolver.openInputStream(uri)?.use { rawStream ->
@@ -251,11 +293,14 @@ class StickerStore @Inject constructor(
         }
     }
 
+    private fun contentId(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }.take(12)
+
     private fun saveNormalizedStickerBytes(bytes: ByteArray, labelHint: String): File? {
         animatedExtension(bytes)?.let { ext ->
             // Simpan byte asli: menggambar ulang ke Bitmap akan menghilangkan animasi.
             if (bytes.size > MAX_ENTRY_BYTES) return null
-            return File(customDir, "${labelHint.take(16)}_${UUID.randomUUID().toString().take(6)}.$ext").apply { writeBytes(bytes) }
+            return File(customDir, "${labelHint.take(16)}_${contentId(bytes)}.$ext").apply { writeBytes(bytes) }
         }
         val decoded = decodeSampled(bytes, STICKER_PX) ?: return null
         val scale = min(
@@ -273,7 +318,7 @@ class StickerStore @Inject constructor(
         decoded.recycle()
 
         val safeLabel = labelHint.replace(Regex("[^A-Za-z0-9_-]"), "").take(16).ifBlank { "stiker" }
-        val outFile = File(customDir, "${safeLabel}_${UUID.randomUUID().toString().take(6)}.png")
+        val outFile = File(customDir, "${safeLabel}_${contentId(bytes)}.png")
         FileOutputStream(outFile).use { fos ->
             canvasBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
         }
@@ -500,6 +545,7 @@ class StickerStore @Inject constructor(
     companion object {
         private const val STICKER_PX = 512
         private const val MAX_ZIP_IMPORT = 50
+        private const val MAX_FOLDER_IMPORT = 200
         private const val MAX_ENTRY_BYTES = 8 * 1024 * 1024
     }
 }

@@ -254,6 +254,18 @@ fun ChatRoomScreen(
         if (uri != null) viewModel.importStickerZip(uri)
     }
 
+    val stickerFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importStickerFiles(uris)
+    }
+
+    val stickerFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) viewModel.importStickerFolder(uri)
+    }
+
     val docLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -1310,6 +1322,18 @@ fun ChatRoomScreen(
                                         "application/x-zip-compressed",
                                         "application/octet-stream",
                                         "*/*"
+                                    )
+                                )
+                            },
+                            onImportStickerFiles = {
+                                stickerFilesLauncher.launch(arrayOf("image/webp", "image/png", "image/gif"))
+                            },
+                            onImportStickerFolder = {
+                                // Petunjuk awal ke folder stiker WhatsApp; sebagian HP mengabaikannya.
+                                stickerFolderLauncher.launch(
+                                    android.provider.DocumentsContract.buildDocumentUri(
+                                        "com.android.externalstorage.documents",
+                                        "primary:Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers"
                                     )
                                 )
                             },
