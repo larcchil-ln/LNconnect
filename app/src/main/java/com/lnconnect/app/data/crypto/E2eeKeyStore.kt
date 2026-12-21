@@ -55,6 +55,25 @@ class E2eeKeyStore @Inject constructor(@ApplicationContext context: Context) {
         Unit
     }
 
+    /** Kunci lama hasil pemulihan; hanya untuk membuka pesan lama. */
+    fun loadOldKeys(): List<E2eeCrypto.DeviceKeys> = synchronized(lock) {
+        prefs.getStringSet(K_OLD, emptySet()).orEmpty().mapNotNull { line ->
+            runCatching {
+                val (id, priv, pub) = line.split("|")
+                E2eeCrypto.DeviceKeys(id, unwrap(E2eeCrypto.unb64(priv)), E2eeCrypto.unb64(pub))
+            }.getOrNull()
+        }
+    }
+
+    fun addOldKeys(keys: List<E2eeCrypto.DeviceKeys>) = synchronized(lock) {
+        val known = loadOldKeys().map { it.deviceId }.toSet()
+        val added = keys.filter { it.deviceId !in known }.map {
+            "${it.deviceId}|${E2eeCrypto.b64(wrap(it.privateKey))}|${E2eeCrypto.b64(it.publicKey)}"
+        }
+        prefs.edit().putStringSet(K_OLD, prefs.getStringSet(K_OLD, emptySet()).orEmpty() + added).commit()
+        Unit
+    }
+
     fun registeredSessionId(): String? = prefs.getString(K_REGISTERED_SESSION, null)
 
     fun setRegisteredSessionId(sessionId: String?) {
@@ -157,6 +176,7 @@ class E2eeKeyStore @Inject constructor(@ApplicationContext context: Context) {
         const val KEY_ALIAS = "lnconnect_e2ee_wrap_v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_IV_BYTES = 12
+        const val K_OLD = "old_keys"
         const val K_USER = "user_id"
         const val K_DEVICE = "device_id"
         const val K_PUB = "pub"

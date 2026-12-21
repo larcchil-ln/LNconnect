@@ -40,6 +40,7 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/upload.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}0
         run: |
           set -o pipefail
           bash gradlew :app:assembleRelease --stacktrace 2>&1 | tee build.log
@@ -56,3 +57,16 @@ jobs:
           name: LNConnect-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Terbitkan pembaruan ke R2
+        if: github.ref == 'refs/heads/main'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npm install --no-audit --no-fund
+          APK=$(ls ../app/build/outputs/apk/release/*.apk | head -1)
+          npx wrangler r2 object put lnconnect-media/app-update/latest.apk --file "$APK" --remote
+          echo "{\"version_code\": ${{ github.run_number }}0}" > version.json
+          npx wrangler r2 object put lnconnect-media/app-update/version.json --file version.json --remote

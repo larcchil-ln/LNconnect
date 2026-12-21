@@ -601,6 +601,18 @@ fun ProfileSettingsPane(
             }
         }
 
+        var showKeyBackup by remember { mutableStateOf(false) }
+        OutlinedButton(
+            onClick = { showKeyBackup = true },
+            shape = LNTheme.shapes.input,
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) {
+            Text("Cadangan kunci chat", style = MaterialTheme.typography.labelLarge)
+        }
+        if (showKeyBackup) {
+            com.lnconnect.app.ui.components.KeyBackupDialog(onDismiss = { showKeyBackup = false })
+        }
+
         OutlinedButton(
             onClick = { showLogoutConfirm = true },
             shape = LNTheme.shapes.input,

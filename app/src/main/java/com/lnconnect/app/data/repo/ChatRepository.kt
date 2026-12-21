@@ -1109,6 +1109,12 @@ class ChatRepository @Inject constructor(
         }
     }
 
+    /** Muat ulang pesan dari server setelah kunci dipulihkan. */
+    suspend fun resyncAfterRestore() {
+        chatDao.deleteAllMessages()
+        refreshChats()
+    }
+
     suspend fun searchLocal(query: String): List<LocalSearchHit> {
         val cleaned = query.trim().replace("\"", "")
         if (cleaned.length < 2) return emptyList()

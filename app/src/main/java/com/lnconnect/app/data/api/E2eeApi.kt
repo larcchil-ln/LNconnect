@@ -27,7 +27,26 @@ data class ChatDevicesResponse(
     val devices: List<E2eeDeviceDto> = emptyList()
 )
 
+@Serializable
+data class KeyBackupDto(val blob: String? = null)
+
+@Serializable
+data class LatestAppDto(@SerialName("version_code") val versionCode: Int = 0)
+
 interface E2eeApi {
+    @GET("api/e2ee/backup")
+    suspend fun getBackup(): Response<KeyBackupDto>
+
+    @PUT("api/e2ee/backup")
+    suspend fun putBackup(@Body request: KeyBackupDto): Response<BasicOkResponse>
+
+    @GET("api/app/latest")
+    suspend fun latestApp(): Response<LatestAppDto>
+
+    @retrofit2.http.Streaming
+    @GET("api/app/apk")
+    suspend fun downloadApk(): Response<okhttp3.ResponseBody>
+
     @PUT("api/e2ee/device")
     suspend fun registerDevice(@Body request: RegisterDeviceRequest): Response<BasicOkResponse>
 

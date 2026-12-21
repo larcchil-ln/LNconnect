@@ -4,6 +4,9 @@ import com.lnconnect.app.data.api.E2eeApi
 import com.lnconnect.app.data.api.RegisterDeviceRequest
 import com.lnconnect.app.data.crypto.E2eeCrypto.DeviceKeys
 import com.lnconnect.app.data.crypto.E2eeCrypto.DevicePublicKey
+import com.lnconnect.app.data.api.KeyBackupDto
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.lnconnect.app.data.crypto.E2eeCrypto.Opened
 import com.lnconnect.app.data.crypto.E2eeCrypto.Payload
 import com.lnconnect.app.data.local.CryptoTokenStore
@@ -135,9 +138,39 @@ class E2eeManager @Inject constructor(
 
     private fun open(chatId: String, messageId: String, senderUserId: String, body: String): Opened {
         val me = currentIdentity() ?: return Opened.NotForThisDevice
-        return E2eeCrypto.open(body, E2eeCrypto.aad(chatId, messageId, senderUserId), me) { deviceId, pub ->
-            store.checkOrPin(senderUserId, deviceId, pub)
+        for (key in listOf(me) + store.loadOldKeys()) {
+            val result = E2eeCrypto.open(body, E2eeCrypto.aad(chatId, messageId, senderUserId), key) { deviceId, pub ->
+                store.checkOrPin(senderUserId, deviceId, pub)
+            }
+            if (result != Opened.NotForThisDevice) return result
         }
+        return Opened.NotForThisDevice
+    }
+
+    // -------------------------------------------------------- cadangan PIN
+
+    suspend fun hasBackup(): Boolean = fetchBackup() != null
+
+    private suspend fun fetchBackup(): String? {
+        val resp = api.getBackup()
+        if (!resp.isSuccessful) throw IOException("Gagal mengambil cadangan (${resp.code()})")
+        return resp.body()?.blob
+    }
+
+    suspend fun saveBackup(pin: String) {
+        val me = ensureReady()
+        val userId = tokenStore.getTokens()?.userId ?: throw E2eeException.NotSignedIn()
+        val all = (listOf(me) + store.loadOldKeys()).distinctBy { it.deviceId }
+        val blob = withContext(Dispatchers.Default) { KeyBackup.seal(all, pin, userId) }
+        if (!api.putBackup(KeyBackupDto(blob)).isSuccessful) throw IOException("Gagal menyimpan cadangan")
+    }
+
+    suspend fun restoreBackup(pin: String) {
+        val userId = tokenStore.getTokens()?.userId ?: throw E2eeException.NotSignedIn()
+        val blob = fetchBackup() ?: throw IOException("Belum ada cadangan")
+        val keys = withContext(Dispatchers.Default) { KeyBackup.open(blob, pin, userId) }
+        store.addOldKeys(keys)
+        saveBackup(pin) // sertakan juga kunci perangkat yang sekarang
     }
 
     /** Ubah field pesan dari server menjadi isi yang dapat ditampilkan. Pesan lama (non-E2EE) lewat apa adanya. */

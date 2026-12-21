@@ -9,6 +9,7 @@ import { statusRoutes } from "./routes/status";
 import { callRoutes } from "./routes/calls";
 import { pushRoutes } from "./routes/push";
 import { aiRoutes } from "./routes/ai";
+import { backupRoutes } from "./routes/backup";
 import { e2eeRoutes } from "./routes/e2ee";
 import { verifyJwt } from "./lib/crypto";
 import { cleanupExpiredContent, flushDueScheduledMessages } from "./lib/scheduledHelper";
@@ -43,7 +44,7 @@ app.use(
         .filter(Boolean);
       return allowed.includes(origin) ? origin : "";
     },
-    allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allowMethods: ["GET", "PUT", "POST", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: ["Content-Type", "Authorization", "Range"]
   })
 );
@@ -90,6 +91,7 @@ app.get("/api/ws", async (c) => {
 });
 
 app.route("/api/auth", authRoutes);
+app.route("/api", backupRoutes);
 app.route("/api", userRoutes);
 app.route("/api", chatRoutes);
 app.route("/api", mediaRoutes);

@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                             onConsumeOpenLnAi = { pendingOpenLnAi = false }
                         )
                     }
+                    com.lnconnect.app.ui.components.UpdatePrompt()
                     CallOverlay(
                         callManager = callManager,
                         pendingAutoAnswer = pendingAutoAnswer,

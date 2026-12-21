@@ -18,7 +18,7 @@ android {
     applicationId = "com.lnconnect.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
+    versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
     versionName = "1.0.0"
 
     val apiBase = (project.findProperty("LNCONNECT_API_BASE") as String?)?.trim() ?: ""
