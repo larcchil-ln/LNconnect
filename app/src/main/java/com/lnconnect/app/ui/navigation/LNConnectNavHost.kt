@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -177,7 +178,18 @@ fun LNConnectNavHost(
                 )
             }
 
-            composable<LNRoute.Home> {
+            composable<LNRoute.Home> { homeEntry ->
+                // Tablet / layar lebar: dua panel (daftar chat + ruang chat). HP tetap seperti biasa.
+                if (LocalConfiguration.current.screenWidthDp >= TabletTwoPaneMinWidthDp) {
+                    TabletHome(
+                        navController = navController,
+                        homeEntry = homeEntry,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedVisibilityScope = this,
+                        pendingOpenChatId = pendingOpenChatId,
+                        onConsumeOpenChatId = onConsumeOpenChatId
+                    )
+                } else {
                 LaunchedEffect(pendingOpenChatId) {
                     if (!pendingOpenChatId.isNullOrBlank()) {
                         val target = pendingOpenChatId
@@ -231,6 +243,7 @@ fun LNConnectNavHost(
                         }
                     }
                 )
+                }
             }
 
             composable<LNRoute.LnAi> {
