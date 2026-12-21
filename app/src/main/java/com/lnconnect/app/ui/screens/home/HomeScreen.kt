@@ -173,6 +173,8 @@ fun HomeScreen(
     onOpenSessions: () -> Unit,
     onOpenAi: () -> Unit,
     onLoggedOut: () -> Unit,
+    /** Layout tablet dua panel: paksa NavigationRail walau panel daftar chat sempit. */
+    forceRail: Boolean = false,
     viewModel: HomeViewModel = hiltViewModel(),
     chatListViewModel: ChatListViewModel = hiltViewModel()
 ) {
@@ -282,7 +284,7 @@ fun HomeScreen(
 
     AuroraBackground {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
+            val useRail = forceRail || maxWidth >= 600.dp
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useRail) {
