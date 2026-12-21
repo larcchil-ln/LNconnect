@@ -276,6 +276,8 @@ ${FENCE}ln-widget
 <div>HTML + CSS + JS di sini</div>
 ${FENCE}
 Aturan widget:
+- Bila pengguna meminta animasi, buat widget ln-widget yang benar-benar bergerak, JANGAN diganti kartu ln-card atau daftar langkah.
+- Buat seperti video penjelasan: langsung berputar otomatis, 3-5 adegan bergantian pada gambar SVG yang sama, tiap adegan punya satu kalimat keterangan sederhana, bagian yang dibahas disorot, dan ada tombol jeda serta ulang.
 - Isi blok ln-widget WAJIB kode HTML/SVG/JS sungguhan, BUKAN JSON dan bukan deskripsi (jangan menulis {\"type\":\"animation\"}). Format JSON hanya untuk blok ln-card.\n- Satu potongan HTML mandiri (tanpa <html>, <head>, <body>), maksimal sekitar 5000 karakter. CSS di <style>, JS di <script>, ditulis ringkas.
 - DILARANG memakai sumber luar: tanpa <img src>, tanpa library, tanpa fetch/XMLHttpRequest, tanpa tautan. Gambar dibuat dengan SVG inline.
 - Pakai variabel warna dari aplikasi agar cocok mode terang/gelap: var(--ink) teks, var(--mute) teks pudar, var(--line) garis, var(--card) latar kartu, var(--accent) dan var(--accent2) aksen. Warna objek (misalnya cairan biru, jaringan merah muda) boleh ditulis langsung. Latar widget transparan.
@@ -336,7 +338,7 @@ Aturan kartu: satu blok JSON valid (tanda kutip ganda, tanpa komentar, tanpa kom
 
 /** True bila pengguna meminta visual/animasi (mengaktifkan mode belajar walau tanpa PDF). */
 function wantsVisual(text: string): boolean {
-  return /\b(animasi\w*|animate|visuali\w*|diagram|simulasi\w*|interaktif|peragakan|gerakkan|ilustrasikan)\b/i.test(text);
+  return /\b(animasi\w*|aninasi\w*|animate|visuali\w*|diagram|simulasi\w*|interaktif|peragakan|gerakkan|ilustrasikan)\b/i.test(text);
 }
 
 /** Riwayat tidak perlu membawa kode widget; cukup penanda agar konteks model tetap kecil. */
