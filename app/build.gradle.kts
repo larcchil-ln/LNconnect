@@ -138,6 +138,7 @@ dependencies {
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.logging.interceptor)
   implementation(libs.okhttp)
+  implementation(libs.tink.android)
   implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.10.0")
   implementation(libs.retrofit)
   implementation(libs.converter.kotlinx.serialization)
