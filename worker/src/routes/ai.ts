@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAuth } from "../lib/authMiddleware";
 import { checkRateLimit } from "../lib/rateLimit";
+import { geminiTts } from "../lib/geminiTts";
 import { detectIntent, getLiveContext, type LiveContext } from "../lib/liveData";
 import type { AppVariables, Env } from "../types";
 
@@ -1272,53 +1273,60 @@ const ttsSchema = z.object({
   voice: z.string().trim().max(40).nullish()
 });
 
-/** Pilihan suara Leo di mode suara. "default" selalu suara utama server (ELEVENLABS_VOICE_ID atau George). */
-type VoiceOption = { id: string; label: string; note: string; voiceId: string };
+/** Pilihan suara Leo di mode suara. "default" selalu suara utama server (lihat TTS_PROVIDER). */
+type VoiceOption = { id: string; label: string; note: string; voiceId: string; provider: "elevenlabs" | "gemini" };
 const EXTRA_VOICES: VoiceOption[] = [
-  { id: "rachel", label: "Rachel", note: "Wanita, tenang", voiceId: "21m00Tcm4TlvDq8ikWAM" },
-  { id: "adam", label: "Adam", note: "Pria, dalam", voiceId: "pNInz6obpgDQGcFmaJgB" },
-  { id: "antoni", label: "Antoni", note: "Pria, ramah", voiceId: "ErXwobaYiN019PkySvjV" },
-  { id: "josh", label: "Josh", note: "Pria, muda", voiceId: "TxGEqnHWrfWFTfGW9XjX" }
+  { id: "rachel", label: "Rachel", note: "Wanita, tenang", voiceId: "21m00Tcm4TlvDq8ikWAM", provider: "elevenlabs" },
+  { id: "adam", label: "Adam", note: "Pria, dalam", voiceId: "pNInz6obpgDQGcFmaJgB", provider: "elevenlabs" },
+  { id: "antoni", label: "Antoni", note: "Pria, ramah", voiceId: "ErXwobaYiN019PkySvjV", provider: "elevenlabs" },
+  { id: "josh", label: "Josh", note: "Pria, muda", voiceId: "TxGEqnHWrfWFTfGW9XjX", provider: "elevenlabs" }
 ];
-function voiceOptions(env: Env): VoiceOption[] {
+// Suara Gemini TTS (otomatis mengenali bahasa Indonesia). Keterangan mengikuti deskripsi resmi Google.
+const GEMINI_VOICES: VoiceOption[] = [
+  { id: "g-kore", label: "Kore", note: "Gemini, tegas", voiceId: "Kore", provider: "gemini" },
+  { id: "g-puck", label: "Puck", note: "Gemini, ceria", voiceId: "Puck", provider: "gemini" },
+  { id: "g-charon", label: "Charon", note: "Gemini, informatif", voiceId: "Charon", provider: "gemini" },
+  { id: "g-aoede", label: "Aoede", note: "Gemini, ringan", voiceId: "Aoede", provider: "gemini" },
+  { id: "g-sulafat", label: "Sulafat", note: "Gemini, hangat", voiceId: "Sulafat", provider: "gemini" },
+  { id: "g-achird", label: "Achird", note: "Gemini, ramah", voiceId: "Achird", provider: "gemini" }
+];
+function elevenOptions(env: Env): VoiceOption[] {
+  if (!env.ELEVENLABS_API_KEY?.trim()) return [];
   const base = (env.ELEVENLABS_VOICE_ID ?? "").trim().replace(/[^A-Za-z0-9]/g, "") || DEFAULT_VOICE_ID;
   return [
-    { id: "default", label: "Leo (bawaan)", note: "Suara utama LN AI", voiceId: base },
+    { id: "default", label: "Leo (bawaan)", note: "Suara utama LN AI", voiceId: base, provider: "elevenlabs" },
     ...EXTRA_VOICES.filter((v) => v.voiceId !== base)
   ];
+}
+/** TTS_PROVIDER = "gemini" -> suara utama (default) memakai Gemini; selain itu ElevenLabs bila key-nya ada. */
+function voiceOptions(env: Env): VoiceOption[] {
+  const eleven = elevenOptions(env);
+  const gemini = env.GEMINI_API_KEY?.trim() ? GEMINI_VOICES : [];
+  const preferGemini = (env.TTS_PROVIDER ?? "").trim().toLowerCase() === "gemini" || eleven.length === 0;
+  if (preferGemini && gemini.length > 0) {
+    const [first, ...rest] = gemini;
+    return [
+      { ...first, id: "default", label: "Leo (bawaan)", note: "Suara utama LN AI" },
+      ...rest,
+      ...eleven.map((v) => (v.id === "default" ? { ...v, id: "eleven-default", label: "Leo (ElevenLabs)" } : v))
+    ];
+  }
+  return [...eleven, ...gemini];
 }
 
 aiRoutes.get("/ai/voices", (c) => {
   return c.json({ voices: voiceOptions(c.env).map(({ id, label, note }) => ({ id, label, note })) });
 });
 
-aiRoutes.post("/ai/tts", async (c) => {
-  const { userId } = c.get("auth");
-  const apiKey = c.env.ELEVENLABS_API_KEY?.trim();
-  if (!apiKey) {
-    return c.json({ error: "tts_not_configured", message: "Suara ElevenLabs belum dikonfigurasi di server." }, 503);
-  }
-  const body = await c.req.json().catch(() => null);
-  const parsed = ttsSchema.safeParse(body);
-  if (!parsed.success) return c.json({ error: "validation_error", message: "Teks suara kosong atau terlalu panjang." }, 400);
+type TtsAudio = { body: BodyInit; contentType: string };
 
-  const rl = await checkRateLimit(c.env.RATE_LIMIT_KV, `rl:aitts:${userId}`, 600, 3600);
-  if (!rl.allowed) {
-    return c.json({ error: "rate_limited", message: `Batas suara LN AI tercapai. Coba lagi dalam ${Math.ceil(rl.retryAfterSec / 60)} menit.` }, 429);
-  }
-
-  const options = voiceOptions(c.env);
-  const voiceId = (options.find((v) => v.id === (parsed.data.voice ?? "default")) ?? options[0]).voiceId;
-  const lang = (parsed.data.lang ?? "").toLowerCase().split(/[-_]/)[0];
-  const modelId = ((c.env.ELEVENLABS_MODEL_ID ?? "").trim().replace(/[^A-Za-z0-9_]/g, "")) || DEFAULT_TTS_MODEL;
-  const payload: Record<string, unknown> = {
-    text: parsed.data.text,
-    model_id: modelId,
-    voice_settings: VOICE_SETTINGS
-  };
+async function elevenSpeech(env: Env, voiceId: string, text: string, lang: string): Promise<{ audio?: TtsAudio; detail: string }> {
+  const apiKey = env.ELEVENLABS_API_KEY?.trim();
+  if (!apiKey) return { detail: "ElevenLabs belum dikonfigurasi" };
+  const modelId = ((env.ELEVENLABS_MODEL_ID ?? "").trim().replace(/[^A-Za-z0-9_]/g, "")) || DEFAULT_TTS_MODEL;
+  const payload: Record<string, unknown> = { text, model_id: modelId, voice_settings: VOICE_SETTINGS };
   // language_code hanya didukung model Flash/Turbo; model lain (mis. multilingual_v2) menolaknya dan mendeteksi bahasa dari teks.
   if (TTS_LANGS.has(lang) && /^eleven_(flash|turbo)_v2_5$/.test(modelId)) payload.language_code = lang;
-
   try {
     const upstream = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/stream?output_format=mp3_44100_64`,
@@ -1331,13 +1339,49 @@ aiRoutes.post("/ai/tts", async (c) => {
     if (!upstream.ok || !upstream.body) {
       const detail = (await upstream.text().catch(() => "")).slice(0, 300);
       console.error("ElevenLabs TTS failed:", upstream.status, detail);
-      return c.json({ error: "tts_failed", message: "Suara LN AI sedang tidak tersedia.", detail: `${upstream.status} ${detail}`.slice(0, 300) }, 502);
+      return { detail: `elevenlabs ${upstream.status} ${detail}` };
     }
-    return new Response(upstream.body, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
+    return { audio: { body: upstream.body, contentType: "audio/mpeg" }, detail: "" };
   } catch (error) {
     console.error("ElevenLabs TTS error:", error instanceof Error ? error.message : "unknown");
-    return c.json({ error: "tts_failed", message: "Suara LN AI sedang tidak tersedia." }, 502);
+    return { detail: "elevenlabs error" };
   }
+}
+
+aiRoutes.post("/ai/tts", async (c) => {
+  const { userId } = c.get("auth");
+  const options = voiceOptions(c.env);
+  if (options.length === 0) {
+    return c.json({ error: "tts_not_configured", message: "Suara LN AI belum dikonfigurasi di server." }, 503);
+  }
+  const body = await c.req.json().catch(() => null);
+  const parsed = ttsSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: "validation_error", message: "Teks suara kosong atau terlalu panjang." }, 400);
+
+  const rl = await checkRateLimit(c.env.RATE_LIMIT_KV, `rl:aitts:${userId}`, 600, 3600);
+  if (!rl.allowed) {
+    return c.json({ error: "rate_limited", message: `Batas suara LN AI tercapai. Coba lagi dalam ${Math.ceil(rl.retryAfterSec / 60)} menit.` }, 429);
+  }
+
+  const chosen = options.find((v) => v.id === (parsed.data.voice ?? "default")) ?? options[0];
+  // Bila penyedia pilihan gagal, coba suara pertama dari penyedia lain (kalau ada).
+  const backup = options.find((v) => v.provider !== chosen.provider);
+  const order = backup ? [chosen, backup] : [chosen];
+  const lang = (parsed.data.lang ?? "").toLowerCase().split(/[-_]/)[0];
+  let detail = "";
+  for (const opt of order) {
+    if (opt.provider === "gemini") {
+      const r = await geminiTts(c.env, parsed.data.text, opt.voiceId);
+      if (r.ok) return new Response(r.wav, { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store" } });
+      detail = `gemini ${r.status} ${r.detail}`;
+      console.error("Gemini TTS failed:", detail);
+    } else {
+      const r = await elevenSpeech(c.env, opt.voiceId, parsed.data.text, lang);
+      if (r.audio) return new Response(r.audio.body, { headers: { "Content-Type": r.audio.contentType, "Cache-Control": "no-store" } });
+      detail = r.detail;
+    }
+  }
+  return c.json({ error: "tts_failed", message: "Suara LN AI sedang tidak tersedia.", detail: detail.slice(0, 300) }, 502);
 });
 
 // ---------- Ambil gambar riwayat (hanya milik pengguna sendiri) ----------
