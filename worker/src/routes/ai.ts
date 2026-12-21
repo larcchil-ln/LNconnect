@@ -67,6 +67,7 @@ const MODEL_OPTIONS: ModelOption[] = [
   { id: "mistral-small", label: "Mistral Small", note: "Mistral, seimbang", provider: "mistral", model: "mistral-small-latest", vision: true },
   { id: "llama-nvidia", label: "Llama 3.3 70B", note: "NVIDIA, gratis", provider: "nvidia", model: "meta/llama-3.3-70b-instruct", vision: false },
   { id: "openrouter-free", label: "OpenRouter Gratis", note: "Model gratis otomatis", provider: "openrouter", model: "openrouter/free", vision: true },
+  { id: "gemma-4-31b-free", label: "Gemma 4 31B", note: "OpenRouter gratis, paham gambar", provider: "openrouter", model: "google/gemma-4-31b-it:free", vision: true },
   { id: "glm-flash", label: "GLM 4.7 Flash", note: "Workers AI", provider: "workers", model: AI_MODEL, vision: false },
   { id: "gemma-vision", label: "Gemma 4 26B", note: "Workers AI, paham gambar", provider: "workers", model: VISION_MODEL, vision: true }
 ];
