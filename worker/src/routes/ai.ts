@@ -337,6 +337,20 @@ Semua type boleh punya "title", "subtitle", dan "emoji" di tingkat atas.
 Aturan kartu: satu blok JSON valid (tanda kutip ganda, tanpa komentar, tanpa koma di akhir, baris baru di dalam teks ditulis \\n). Jangan taruh URL, gambar, atau tabel markdown di dalam kartu. Beri 1 kalimat pengantar di luar kartu dan jangan mengulang isi kartu di teks. Untuk film atau serial: bila ada blok <data_terbaru>, pakai HANYA judul yang ada di sana; bila tidak ada, sebut film yang kamu yakin ada dan jangan menulis tahun, rating, atau tanggal tayang yang tidak pasti. Pertanyaan sederhana, obrolan, saran atau tips umum (mis. "cara jadi lebih baik"), dan kode tidak perlu kartu: jawab dengan teks biasa. Jangan pernah menulis isi yang sama dua kali (di kartu DAN di teks). Cuaca dan berita ditampilkan sistem sendiri, jangan membuat kartunya. Penanda "[kartu ditampilkan]" di riwayat hanyalah catatan sistem: jangan pernah menulisnya. Kartu boleh dipakai bersama animasi ln-widget bila keduanya membantu.`;
 
 /** True bila pengguna meminta visual/animasi (mengaktifkan mode belajar walau tanpa PDF). */
+/** Rapikan pagar widget yang salah tulis (4+ backtick, atau ```html di dalamnya). */
+function fixWidgetFences(text: string): string {
+  return text.replace(
+    /`{3,}[ \t]*ln-widget[ \t]*\r?\n(?:[ \t]*`{3,}[ \t]*(?:html|svg|xml)?[ \t]*\r?\n)?([\s\S]*?)\r?\n[ \t]*`{3,}(?:[ \t]*\r?\n[ \t]*`{3,}(?=[ \t]*(?:\r?\n|$)))?/gi,
+    (_match, body: string) => `${FENCE}ln-widget\n${body.trim()}\n${FENCE}`
+  );
+}
+
+/** Sama dengan syarat di aplikasi: blok tertutup, berisi HTML, maksimal 40.000 karakter. */
+function hasValidWidget(text: string): boolean {
+  const body = /```ln-widget[ \t]*\r?\n([\s\S]*?)```/i.exec(text)?.[1]?.trim() ?? "";
+  return body.length <= 40000 && /<\s*(div|svg|canvas|style|script|p|span|button|input|b|h[1-6])\b/i.test(body);
+}
+
 function wantsVisual(text: string): boolean {
   return /\b(animasi\w*|aninasi\w*|animate|visuali\w*|diagram|simulasi\w*|interaktif|peragakan|gerakkan|ilustrasikan)\b/i.test(text);
 }
@@ -933,6 +947,26 @@ aiRoutes.post("/ai/chat/stream", async (c) => {
         }
       }
       if (!answer) { await send({ type: "error", message: "LN AI belum dapat memberikan jawaban. Coba lagi." }); return; }
+      answer = fixWidgetFences(answer);
+      const askedAnimation = /\b(animasi|aninasi|animate)/i.test(message);
+      if (studyMode && !clientGone && !hasValidWidget(answer) && (answer.includes("ln-widget") || askedAnimation)) {
+        console.error("LN AI widget rusak, coba sekali lagi:", answer.slice(0, 600));
+        await step("compose", "Memperbaiki animasi", "active");
+        try {
+          const retry = await runChatModel(env, model, {
+            messages: [
+              ...messages,
+              { role: "assistant", content: answer.slice(0, 2000) },
+              { role: "user", content: `Animasinya gagal tampil. Tulis ulang jawabannya dengan satu widget yang lebih sederhana (maksimal 4000 karakter). Buka dengan baris ${FENCE}ln-widget, isinya langsung HTML/SVG, tutup dengan ${FENCE}.` } as AiChatMessage
+            ],
+            max_tokens: 8000, temperature: 0.3, choice: findModelOption("gemini-flash")
+          });
+          const fixed = fixWidgetFences(visibleAnswer(extractAnswer(retry)).trim());
+          if (hasValidWidget(fixed)) answer = fixed;
+        } catch (error) {
+          console.error("LN AI perbaikan widget gagal:", error instanceof Error ? error.message : "unknown");
+        }
+      }
       if (live?.sourceLine) {
         const suffix = `\n\n${live.sourceLine}`;
         answer += suffix;
