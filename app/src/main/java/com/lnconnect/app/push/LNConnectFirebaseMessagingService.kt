@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -54,10 +55,11 @@ class LNConnectFirebaseMessagingService : FirebaseMessagingService() {
                     serviceScope.launch { chatRepository.markDeliveredFromPush(msgId) }
                 }
                 val senderName = data["sender_name"] ?: "LNConnect"
-                val preview = data["body_preview"] ?: "Pesan baru"
+                var preview = data["body_preview"] ?: "Pesan baru"
                 val createdAt = data["created_at"]?.toLongOrNull() ?: System.currentTimeMillis()
 
                 serviceScope.launch {
+                    val m = data["message_id"]?.let { id -> kotlinx.coroutines.withTimeoutOrNull(8000L) { chatRepository.syncLatestMessages(chatId); chatRepository.observeMessages(chatId).first().firstOrNull { it.id == id } } }; val plain = m?.takeIf { it.deletedAt == null && !it.viewOnce && it.body.isNotBlank() && !it.body.startsWith("🔒") && !it.body.startsWith("⚠️") }?.body; if (plain != null) preview = plain.take(140)
                     val showPreview = preferencesStore.isNotificationPreviewEnabled()
                     PushNotificationHelper.showChatMessageNotification(
                         context = applicationContext,
