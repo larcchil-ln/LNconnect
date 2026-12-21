@@ -81,7 +81,11 @@ data class ActiveCallState(
     val remoteFilter: String = "",
     val effects: VideoEffects = VideoEffects(),
     /** HP lawan sudah menerima panggilan (status "Berdering"). */
-    val peerRinging: Boolean = false
+    val peerRinging: Boolean = false,
+    val isSharingScreen: Boolean = false,
+    val remoteSharing: Boolean = false,
+    /** Dialog izin rekam layar sedang dibuka. */
+    val screenPrompt: Boolean = false
 )
 
 private const val RING_TIMEOUT_MS = 60_000L
@@ -260,6 +264,10 @@ class CallManager @Inject constructor(
                 when (msg.substringBefore(':')) {
                     "r" -> _reactions.tryEmit(CallReactionEvent(++reactionSeq, value, true))
                     "f" -> _activeCall.update { it?.copy(remoteFilter = value) }
+                    "s" -> {
+                        _activeCall.update { it?.copy(remoteSharing = value == "1") }
+                        if (value == "1") preferSpeaker()
+                    }
                 }
             }
         }
@@ -267,6 +275,7 @@ class CallManager @Inject constructor(
             webRtcClient.fxReady.collect { ready ->
                 val filter = _activeCall.value?.localFilter.orEmpty()
                 if (ready && filter.isNotEmpty()) webRtcClient.sendFx("f:$filter")
+                if (ready && _activeCall.value?.isSharingScreen == true) webRtcClient.sendFx("s:1")
             }
         }
     }
@@ -714,9 +723,46 @@ class CallManager @Inject constructor(
         }
     }
 
+    fun setScreenPrompt(open: Boolean) {
+        _activeCall.update { it?.copy(screenPrompt = open) }
+    }
+
+    /** Setelah pengguna menyetujui: foreground service harus aktif sebelum layar direkam. */
+    fun requestScreenShare(permission: Intent) {
+        val current = _activeCall.value ?: return
+        if (current.phase != CallPhase.CONNECTED) return
+        startOngoingFgs(current.peerName, current.kind == "video", permission)
+    }
+
+    /** Dipanggil CallForegroundService setelah bertipe mediaProjection. */
+    fun beginScreenShare(permission: Intent) {
+        if (_activeCall.value?.phase != CallPhase.CONNECTED) return
+        if (webRtcClient.startScreenShare(permission) { stopScreenShare() }) {
+            _activeCall.update { it?.copy(isSharingScreen = true) }
+            webRtcClient.sendFx("s:1")
+        } else {
+            screenShareFailed()
+        }
+    }
+
+    fun screenShareFailed() {
+        _callBannerError.value = "Layar tidak bisa dibagikan"
+        // Kembalikan tipe foreground service ke panggilan biasa.
+        _activeCall.value?.let { startOngoingFgs(it.peerName, it.kind == "video") }
+    }
+
+    fun stopScreenShare() {
+        val current = _activeCall.value ?: return
+        if (!current.isSharingScreen) return
+        webRtcClient.stopScreenShare()
+        _activeCall.update { it?.copy(isSharingScreen = false) }
+        webRtcClient.sendFx("s:0")
+        startOngoingFgs(current.peerName, current.kind == "video")
+    }
+
     fun toggleCamera() {
         val current = _activeCall.value ?: return
-        if (current.phase == CallPhase.ENDED) return
+        if (current.phase == CallPhase.ENDED || current.isSharingScreen) return
         val upgrading = current.kind != "video"
         // Beralih ke video hanya setelah tersambung agar sinyalnya sampai.
         if (upgrading && current.phase != CallPhase.CONNECTED) return
@@ -768,13 +814,15 @@ class CallManager @Inject constructor(
         _activeCall.update { it?.copy(isMinimizedInApp = minimized) }
     }
 
-    private fun startOngoingFgs(peerName: String, isVideo: Boolean) {
+    private fun startOngoingFgs(peerName: String, isVideo: Boolean, screenPermission: Intent? = null) {
         val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (!hasMic) return
 
         val intent = Intent(context, CallForegroundService::class.java).apply {
             action = CallForegroundService.ACTION_START_ONGOING
+            screenPermission?.let { putExtra(CallForegroundService.EXTRA_SCREEN_PERMISSION, it) }
+            putExtra(CallForegroundService.EXTRA_SHARING, _activeCall.value?.isSharingScreen == true)
             putExtra(CallForegroundService.EXTRA_PEER_NAME, peerName)
             val state = _activeCall.value
             putExtra(

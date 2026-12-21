@@ -18,6 +18,9 @@ import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
+import org.webrtc.ScreenCapturerAndroid
+import android.content.Intent
+import android.media.projection.MediaProjection
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -93,6 +96,131 @@ class WebRtcCallClient @Inject constructor(
     }
 
     private var videoSender: RtpSender? = null
+
+    private var screenCapturer: ScreenCapturerAndroid? = null
+    private var screenHelper: SurfaceTextureHelper? = null
+    private var screenSource: VideoSource? = null
+    private var screenTrack: VideoTrack? = null
+    private var cameraWasEnabled = false
+
+    /** Ganti video yang dikirim dengan isi layar. onStopped: dihentikan oleh sistem Android. */
+    fun startScreenShare(permission: Intent, onStopped: () -> Unit): Boolean {
+        val pcFactory = factory ?: return false
+        val egl = eglBase ?: return false
+        val sender = videoSender ?: return false
+        if (screenCapturer != null) return false
+
+        return runCatching {
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            var created: ScreenCapturerAndroid? = null
+            val capturer = ScreenCapturerAndroid(permission, object : MediaProjection.Callback() {
+                override fun onStop() {
+                    main.post { if (created != null && screenCapturer === created) onStopped() }
+                }
+            })
+            created = capturer
+            screenCapturer = capturer
+            val helper = SurfaceTextureHelper.create("LNScreenThread", egl.eglBaseContext)
+            screenHelper = helper
+            val source = pcFactory.createVideoSource(true)
+            screenSource = source
+            capturer.initialize(helper, context, source.capturerObserver)
+
+            val (width, height) = screenCaptureSize()
+            capturer.startCapture(width, height, 15)
+            watchRotation(width, height)
+
+            val track = pcFactory.createVideoTrack("LN_SCREEN_0", source)
+            screenTrack = track
+
+            cameraWasEnabled = localVideoTrackInternal?.enabled() == true
+            if (cameraWasEnabled) videoCapturer?.stopCapture()
+            sender.setTrack(track, false)
+            runCatching {
+                val params = sender.parameters
+                params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+                params.encodings.forEach {
+                    it.maxBitrateBps = 2_000_000
+                    it.maxFramerate = 15
+                }
+                sender.parameters = params
+            }
+        }.onFailure { stopScreenShare() }.isSuccess
+    }
+
+    private var rotationListener: android.hardware.display.DisplayManager.DisplayListener? = null
+
+    private fun displayManager() =
+        context.getSystemService(android.hardware.display.DisplayManager::class.java)
+
+    // Sisi terpanjang maksimal 1280 px agar teks terbaca tanpa membebani jaringan.
+    private fun screenCaptureSize(): Pair<Int, Int> {
+        val metrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        displayManager().getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
+        val scale = minOf(1f, 1280f / maxOf(metrics.widthPixels, metrics.heightPixels))
+        return (metrics.widthPixels * scale).toInt() / 2 * 2 to
+            (metrics.heightPixels * scale).toInt() / 2 * 2
+    }
+
+    /** Sesuaikan ukuran tangkapan saat HP diputar, supaya lawan bicara tidak melihat bar hitam. */
+    private fun watchRotation(startWidth: Int, startHeight: Int) {
+        var last = startWidth to startHeight
+        val listener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId != android.view.Display.DEFAULT_DISPLAY) return
+                val size = screenCaptureSize()
+                if (size == last) return
+                last = size
+                runCatching { resizeCapture(size.first, size.second) }
+            }
+        }
+        displayManager().registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+        rotationListener = listener
+    }
+
+    private fun resizeCapture(width: Int, height: Int) {
+        val capturer = screenCapturer ?: return
+        if (android.os.Build.VERSION.SDK_INT < 34) {
+            capturer.changeCaptureFormat(width, height, 15)
+            return
+        }
+        // Android 14+ melarang membuat VirtualDisplay kedua, jadi yang lama di-resize.
+        val field = ScreenCapturerAndroid::class.java.getDeclaredField("virtualDisplay")
+        field.isAccessible = true
+        val display = field.get(capturer) as? android.hardware.display.VirtualDisplay ?: return
+        screenHelper?.setTextureSize(width, height)
+        display.resize(width, height, 400)
+    }
+
+    fun stopScreenShare() {
+        val capturer = screenCapturer ?: return
+        screenCapturer = null
+        videoSender?.let { sender ->
+            runCatching { sender.setTrack(localVideoTrackInternal, false) }
+            tuneVideoSender(sender)
+        }
+        if (cameraWasEnabled) {
+            runCatching { videoCapturer?.startCapture(profile.width, profile.height, profile.fps) }
+        }
+        cameraWasEnabled = false
+        releaseScreen(capturer)
+    }
+
+    private fun releaseScreen(capturer: ScreenCapturerAndroid) {
+        rotationListener?.let { runCatching { displayManager().unregisterDisplayListener(it) } }
+        rotationListener = null
+        runCatching { capturer.stopCapture() }
+        runCatching { capturer.dispose() }
+        runCatching { screenTrack?.dispose() }
+        screenTrack = null
+        runCatching { screenSource?.dispose() }
+        screenSource = null
+        runCatching { screenHelper?.dispose() }
+        screenHelper = null
+    }
     private var fxChannel: DataChannel? = null
 
     // Emote & filter wajah dikirim lewat data channel, jadi server tidak perlu diubah.
@@ -600,6 +728,12 @@ class WebRtcCallClient @Inject constructor(
         runCatching { fxChannel?.dispose() }
         fxChannel = null
         videoSender = null
+
+        screenCapturer?.let {
+            screenCapturer = null
+            releaseScreen(it)
+        }
+        cameraWasEnabled = false
 
         runCatching { videoCapturer?.stopCapture() }
         runCatching { videoCapturer?.dispose() }

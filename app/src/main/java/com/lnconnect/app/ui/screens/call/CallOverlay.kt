@@ -187,6 +187,26 @@ fun CallOverlay(
         pendingCameraToggle = false
     }
 
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        callManager.setScreenPrompt(false)
+        val data = result.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            callManager.requestScreenShare(data)
+        }
+    }
+
+    // Diluncurkan sesaat setelah status diperbarui, supaya auto PiP sudah dimatikan.
+    LaunchedEffect(activeCall?.screenPrompt) {
+        if (activeCall?.screenPrompt == true) {
+            kotlinx.coroutines.delay(150)
+            val manager = context.getSystemService(android.media.projection.MediaProjectionManager::class.java)
+            runCatching { screenCaptureLauncher.launch(manager.createScreenCaptureIntent()) }
+                .onFailure { callManager.setScreenPrompt(false) }
+        }
+    }
+
     val call = activeCall ?: return
 
     if (inPipMode) {
@@ -269,6 +289,11 @@ fun CallOverlay(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     callManager.switchCamera()
                 },
+                onToggleScreenShare = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (call.isSharingScreen) callManager.stopScreenShare()
+                    else callManager.setScreenPrompt(true)
+                },
                 onCycleAudioRoute = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     callManager.cycleAudioRoute()
@@ -298,7 +323,9 @@ private fun SystemPipCallView(
             .background(Color(0xFF051815)),
         contentAlignment = Alignment.Center
     ) {
-        if (call.kind == "video" && call.remoteVideoEnabled && remoteVideoTrack != null) {
+        if (call.remoteSharing && remoteVideoTrack != null) {
+            FittedVideo(remoteVideoTrack, eglContext, Modifier.fillMaxSize())
+        } else if (call.kind == "video" && call.remoteVideoEnabled && remoteVideoTrack != null) {
             WebRtcVideoRenderer(
                 videoTrack = remoteVideoTrack,
                 eglBaseContext = eglContext,
@@ -501,6 +528,7 @@ private fun ActiveCallScreen(
     onToggleMute: () -> Unit,
     onToggleCamera: () -> Unit,
     onSwitchCamera: () -> Unit,
+    onToggleScreenShare: () -> Unit,
     onCycleAudioRoute: () -> Unit,
     onMinimizeInApp: () -> Unit,
     onEnterSystemPip: () -> Unit,
@@ -509,8 +537,9 @@ private fun ActiveCallScreen(
     val colors = LNTheme.colors
     val isVideoCall = call.kind == "video"
     val connected = call.phase == CallPhase.CONNECTED
-    val hasLocal = isVideoCall && call.isCameraEnabled && localVideoTrack != null
-    val hasRemote = connected && isVideoCall && call.remoteVideoEnabled && remoteVideoTrack != null
+    val hasLocal = isVideoCall && call.isCameraEnabled && !call.isSharingScreen && localVideoTrack != null
+    val hasRemote = connected && remoteVideoTrack != null &&
+        (call.remoteSharing || (isVideoCall && call.remoteVideoEnabled))
 
     var swapped by remember(call.callId) { mutableStateOf(false) }
     var panel by remember(call.callId) { mutableStateOf(CallPanel.NONE) }
@@ -525,7 +554,7 @@ private fun ActiveCallScreen(
     val localMirror = call.isFrontCamera
 
     // Video tersambung: header & tombol sembunyi sendiri, ketuk layar untuk memunculkan.
-    val autoHide = isVideoCall && connected && mainTrack != null
+    val autoHide = connected && mainTrack != null
     var controlsShown by remember(call.callId) { mutableStateOf(true) }
     val showControls = !autoHide || controlsShown
     LaunchedEffect(
@@ -594,7 +623,12 @@ private fun ActiveCallScreen(
         } else {
             CallVideoStage(
                 local = if (hasLocal) StageVideo(localVideoTrack, call.localFilter, localMirror) else null,
-                remote = if (hasRemote) StageVideo(remoteVideoTrack, call.remoteFilter, false) else null,
+                remote = if (hasRemote) StageVideo(
+                    remoteVideoTrack,
+                    if (call.remoteSharing) "" else call.remoteFilter,
+                    false,
+                    fit = call.remoteSharing
+                ) else null,
                 localIsMain = mainIsLocal,
                 eglContext = eglContext,
                 showScrim = showControls,
@@ -690,7 +724,13 @@ private fun ActiveCallScreen(
                 )
             }
 
-            if (isVideoCall && connected) {
+            if (call.isSharingScreen) {
+                ScreenShareBanner("Layarmu sedang dibagikan", onStop = onToggleScreenShare)
+            } else if (call.remoteSharing) {
+                ScreenShareBanner("${call.peerName} membagikan layar")
+            }
+
+            if (connected) {
                 when (panel) {
                     CallPanel.EMOTE -> Row(
                         modifier = Modifier
@@ -722,7 +762,13 @@ private fun ActiveCallScreen(
                     CallPanel.NONE -> Unit
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    RoundIconButton(LnIcons.Emote, "Emote", panel == CallPanel.EMOTE) {
+                    RoundIconButton(
+                        LnIcons.ScreenShare,
+                        if (call.isSharingScreen) "Berhenti bagikan layar" else "Bagikan layar",
+                        call.isSharingScreen,
+                        onClick = onToggleScreenShare
+                    )
+                    if (isVideoCall) RoundIconButton(LnIcons.Emote, "Emote", panel == CallPanel.EMOTE) {
                         panel = if (panel == CallPanel.EMOTE) CallPanel.NONE else CallPanel.EMOTE
                     }
                     if (hasLocal) {
@@ -739,7 +785,7 @@ private fun ActiveCallScreen(
                         icon = if (isVideoCall && !call.isCameraEnabled) LnIcons.VideoOff else LnIcons.Video,
                         label = if (isVideoCall) "Kamera" else "Video",
                         active = isVideoCall && !call.isCameraEnabled,
-                        enabled = isVideoCall || connected,
+                        enabled = (isVideoCall || connected) && !call.isSharingScreen,
                         onClick = onToggleCamera,
                         tag = "call_btn_camera"
                     )
@@ -904,5 +950,49 @@ private fun CallControlCircleButton(
             color = colors.textSecondary,
             maxLines = 1
         )
+    }
+}
+
+/** Status berbagi layar; tombol Berhenti hanya untuk yang sedang membagikan. */
+@Composable
+private fun ScreenShareBanner(text: String, onStop: (() -> Unit)? = null) {
+    val colors = LNTheme.colors
+    Row(
+        modifier = Modifier
+            .padding(horizontal = 16.dp)
+            .background(Color.Black.copy(alpha = 0.72f), LNTheme.shapes.pill)
+            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (onStop != null) colors.danger else colors.online)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).padding(vertical = 8.dp)
+        )
+        if (onStop != null) {
+            Text(
+                text = "Berhenti",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier
+                    .clip(LNTheme.shapes.pill)
+                    .background(colors.danger)
+                    .clickable(onClick = onStop)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        } else {
+            Box(Modifier.size(width = 6.dp, height = 1.dp))
+        }
     }
 }
