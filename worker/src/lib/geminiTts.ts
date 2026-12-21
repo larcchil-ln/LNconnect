@@ -1,7 +1,7 @@
 import type { Env } from "../types";
 
 /** Model TTS Gemini bawaan. Bisa diganti lewat variabel GEMINI_TTS_MODEL (mis. "gemini-2.5-pro-preview-tts"). */
-export const GEMINI_TTS_DEFAULT_MODEL = "gemini-3.8-flash-tts";
+export const GEMINI_TTS_DEFAULT_MODEL = "gemini-3.8-flash-lite-tts";
 
 export type GeminiTtsResult =
   | { ok: true; wav: ArrayBuffer }
@@ -56,11 +56,32 @@ function findAudio(node: unknown, depth = 0): { data: string; mime: string } | n
   return null;
 }
 
-/** Minta suara dari Gemini TTS. Audio dikembalikan sebagai WAV (24 kHz, mono, 16-bit). */
+/** Model cadangan, dicoba berurutan bila model utama gagal (kuota habis, model dimatikan, dll). */
+const GEMINI_TTS_FALLBACKS = [GEMINI_TTS_DEFAULT_MODEL, "gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
+
 export async function geminiTts(env: Env, text: string, voiceName: string): Promise<GeminiTtsResult> {
+  const preferred = (env.GEMINI_TTS_MODEL ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "");
+  const models = [...new Set([preferred, ...GEMINI_TTS_FALLBACKS].filter(Boolean))];
+  const deadline = Date.now() + 30000;
+  const errors: string[] = [];
+  let status = 502;
+  for (const model of models) {
+    const left = deadline - Date.now();
+    if (left < 3000) break;
+    const r = await geminiTtsWith(env, model, text, voiceName, Math.min(left, 15000));
+    if (r.ok) return r;
+    status = r.status;
+    errors.push(`${model} ${r.status} ${r.detail.slice(0, 80)}`);
+    // Key salah / belum diisi: ganti model tidak akan menolong.
+    if (r.status === 401 || r.status === 403 || !env.GEMINI_API_KEY?.trim()) break;
+  }
+  return { ok: false, status, detail: errors.join(" | ") };
+}
+
+/** Minta suara dari satu model Gemini TTS. Audio dikembalikan sebagai WAV (24 kHz, mono, 16-bit). */
+async function geminiTtsWith(env: Env, model: string, text: string, voiceName: string, timeoutMs: number): Promise<GeminiTtsResult> {
   const key = env.GEMINI_API_KEY?.trim();
   if (!key) return { ok: false, status: 503, detail: "GEMINI_API_KEY belum diisi" };
-  const model = (env.GEMINI_TTS_MODEL ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "") || GEMINI_TTS_DEFAULT_MODEL;
   const voice = voiceName.replace(/[^A-Za-z]/g, "") || "Kore";
   // Model seri 2.x memakai generateContent; model baru (3.x) memakai Interactions API.
   const legacy = /^gemini-2\./.test(model);
@@ -86,7 +107,7 @@ export async function geminiTts(env: Env, text: string, voiceName: string): Prom
       method: "POST",
       headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(25000)
+      signal: AbortSignal.timeout(timeoutMs)
     });
     if (!res.ok) {
       const detail = (await res.text().catch(() => "")).slice(0, 300);
