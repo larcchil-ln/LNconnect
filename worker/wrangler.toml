@@ -7,7 +7,7 @@ binding = "AI"
 
 [vars]
 TTS_PROVIDER = "gemini"
-GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
+GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 E2EE_REQUIRED = "0"
 ALLOWED_ORIGINS = "https://lnconnect.app,http://localhost"
 ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
