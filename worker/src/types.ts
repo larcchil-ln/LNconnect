@@ -6,6 +6,8 @@ export interface Env {
   CALL_ROOM: DurableObjectNamespace;
   AI: Ai;
   JWT_SECRET: string;
+  /** "1" = server menolak pesan non-terenkripsi (E2EE wajib). Kosong/"0" = masa transisi. */
+  E2EE_REQUIRED?: string;
   ALLOWED_ORIGINS?: string;
   /** API key Tavily (opsional) untuk data real-time berita/info umum di LN AI. */
   TAVILY_API_KEY?: string;

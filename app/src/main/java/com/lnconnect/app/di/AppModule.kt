@@ -10,6 +10,7 @@ import com.lnconnect.app.data.api.AiApi
 import com.lnconnect.app.data.api.AuthApi
 import com.lnconnect.app.data.api.AuthHeaderInterceptor
 import com.lnconnect.app.data.api.ChatApi
+import com.lnconnect.app.data.api.E2eeApi
 import com.lnconnect.app.data.api.DynamicBaseUrlInterceptor
 import com.lnconnect.app.data.api.TokenRefreshAuthenticator
 import com.lnconnect.app.data.db.ChatDao
@@ -135,6 +136,10 @@ object AppModule {
     @Provides
     @Singleton
     fun provideChatApi(retrofit: Retrofit): ChatApi = retrofit.create(ChatApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideE2eeApi(retrofit: Retrofit): E2eeApi = retrofit.create(E2eeApi::class.java)
 
     @Provides
     @Singleton

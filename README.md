@@ -130,6 +130,7 @@ Aplikasi berkomunikasi dengan server melalui koneksi terenkripsi. Server menyimp
 Beberapa prinsip yang dipakai dalam pengembangan LNConnect:
 
 - **Koneksi terenkripsi.** Semua komunikasi antara aplikasi dan server memakai HTTPS.
+- **Enkripsi end-to-end.** Pesan dan media dienkripsi di perangkat pengirim dan hanya bisa dibuka di perangkat anggota chat; server hanya menyimpan ciphertext. Detail dan batasannya ada di [docs/E2EE.md](docs/E2EE.md).
 - **Kata sandi tidak disimpan apa adanya.** Autentikasi memakai token sesi, dan sesi bisa dicabut dari daftar perangkat aktif.
 - **Kendali ada di pengguna.** Pengguna bisa memblokir akun, mengatur siapa yang bisa melihat statusnya, dan menghapus akun beserta datanya.
 - **Kunci dan kredensial tidak ada di repositori.** Kunci layanan pihak ketiga disimpan sebagai *secret* di platform hosting dan tidak pernah ditulis di kode sumber.

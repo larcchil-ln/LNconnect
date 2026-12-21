@@ -6,6 +6,7 @@ compatibility_date = "2025-02-01"
 binding = "AI"
 
 [vars]
+E2EE_REQUIRED = "0"
 ALLOWED_ORIGINS = "https://lnconnect.app,http://localhost"
 ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9"
 

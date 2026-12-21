@@ -30,7 +30,9 @@ const ALLOWED_MIME_EXT: Record<string, string> = {
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
   "application/vnd.rar": "rar",
   "application/x-7z-compressed": "7z",
-  "application/octet-stream": "bin"
+  "application/octet-stream": "bin",
+  // Blob media terenkripsi end-to-end (ciphertext buram; kuncinya hanya ada di dalam amplop pesan)
+  "application/x-lnc-e2ee": "e2ee"
 };
 
 const MAX_SIZES: Record<string, number> = {

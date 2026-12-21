@@ -1,5 +1,6 @@
 import type { Env } from "../types";
 import { sendFcmDataToUsers } from "./fcm";
+import { isE2eeBody } from "./e2ee";
 import { isUserOnline, pushToUserHub } from "./realtime";
 
 export async function flushDueScheduledMessages(env: Env, chatId?: string): Promise<number> {
@@ -49,7 +50,9 @@ export async function flushDueScheduledMessages(env: Env, chatId?: string): Prom
       continue;
     }
 
-    const msgId = crypto.randomUUID();
+    // Pesan terenkripsi memakai ID jadwal sebagai ID pesan karena ID itu sudah terikat ke ciphertext (AAD).
+    const encrypted = isE2eeBody(row.body);
+    const msgId = encrypted ? row.id : crypto.randomUUID();
     const createdAt = Math.max(row.send_at, Date.now());
     const expiresAt = row.disappearing_sec > 0 ? createdAt + row.disappearing_sec * 1000 : null;
     const recipients = memberList.filter((m) => m.user_id !== row.sender_id);
@@ -115,7 +118,7 @@ export async function flushDueScheduledMessages(env: Env, chatId?: string): Prom
           sender_id: row.sender_id,
           sender_name: row.sender_name,
           msg_type: "text",
-          body_preview: row.body.slice(0, 140),
+          body_preview: encrypted ? "🔒 Pesan terenkripsi" : row.body.slice(0, 140),
           created_at: createdAt
         },
         { highPriority: true, collapseKey: `chat_${row.chat_id}` }
@@ -131,6 +134,13 @@ export async function cleanupExpiredContent(env: Env): Promise<void> {
 
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ? OR (revoked = 1 AND created_at < ?)")
     .bind(nowSec, nowSec - 7 * 86400)
+    .run();
+
+  // Kunci perangkat milik sesi yang sudah dicabut/kedaluwarsa tidak boleh lagi menerima pesan baru.
+  await env.DB.prepare(
+    "DELETE FROM e2ee_devices WHERE session_id NOT IN (SELECT id FROM sessions WHERE revoked = 0 AND expires_at > ?)"
+  )
+    .bind(nowSec)
     .run();
 
   const expiredMsgs = await env.DB.prepare(

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAuth } from "../lib/authMiddleware";
 import { sendFcmDataToUsers } from "../lib/fcm";
 import { parsePrivacyJson } from "../lib/privacy";
+import { isE2eeBody, isE2eeRequired, MAX_ENVELOPE_CHARS } from "../lib/e2ee";
 import { isUserOnline, pushToUserHub, sanitizeMessageBody } from "../lib/realtime";
 import { flushDueScheduledMessages } from "../lib/scheduledHelper";
 import type { AppVariables, Env } from "../types";
@@ -21,7 +22,7 @@ const sendMessageSchema = z.object({
   chat_id: z.string().min(1).max(64),
   client_id: z.string().min(1).max(64).optional(),
   type: z.enum(["text", "image", "video", "audio", "file"]).default("text"),
-  body: z.string().max(4000).default(""),
+  body: z.string().max(MAX_ENVELOPE_CHARS).default(""),
   media_key: z.string().max(300).nullable().optional(),
   media_meta_json: z.string().max(2000).nullable().optional(),
   view_once: z.boolean().optional(),
@@ -29,7 +30,7 @@ const sendMessageSchema = z.object({
 });
 
 const editMessageSchema = z.object({
-  body: z.string().min(1).max(4000)
+  body: z.string().min(1).max(MAX_ENVELOPE_CHARS)
 });
 
 const reactSchema = z.object({
@@ -46,8 +47,10 @@ const disappearingSchema = z.object({
 });
 
 const scheduledSchema = z.object({
+  /** ID dibuat klien karena ikut diikat ke ciphertext (AAD) pesan terenkripsi. */
+  id: z.string().regex(/^[A-Za-z0-9-]{16,64}$/).optional(),
   chat_id: z.string().min(1).max(64),
-  body: z.string().min(1).max(4000),
+  body: z.string().min(1).max(MAX_ENVELOPE_CHARS),
   send_at: z.number().int()
 });
 
@@ -382,6 +385,22 @@ function whenStatus(stage: number): string {
 }
 
 function formatMediaPreview(type: string, body: string, meta?: string | null): string {
+  // Server tidak boleh membocorkan isi (apalagi ciphertext) ke pratinjau/notifikasi.
+  // Aplikasi menampilkan teks asli dari pesan yang sudah didekripsi di perangkat.
+  if (isE2eeBody(body)) {
+    switch (type) {
+      case "image":
+        return "📷 Foto";
+      case "video":
+        return "🎥 Video";
+      case "audio":
+        return "🎵 Audio";
+      case "file":
+        return "📎 Dokumen";
+      default:
+        return "🔒 Pesan terenkripsi";
+    }
+  }
   if (body && body.trim().length > 0) return body;
   switch (type) {
     case "image":
@@ -660,6 +679,19 @@ chatRoutes.post("/messages", async (c) => {
   if (!cleanBody && !mediaKey) {
     return c.json({ error: "validation_error", message: "Pesan atau media tidak boleh kosong." }, 400);
   }
+  const encrypted = isE2eeBody(cleanBody);
+  if (!encrypted && isE2eeRequired(c.env)) {
+    return c.json(
+      { error: "e2ee_required", message: "Perbarui aplikasi: pesan harus dienkripsi end-to-end." },
+      400
+    );
+  }
+  if (!encrypted && cleanBody.length > 4000) {
+    return c.json({ error: "validation_error", message: "Pesan terlalu panjang." }, 400);
+  }
+  // Pada pesan terenkripsi, metadata media (ukuran, nama berkas, mime, dll.) ada DI DALAM amplop.
+  // Server sengaja tidak menyimpan salinan metadata apa pun.
+  const mediaMetaJson = encrypted ? null : parsed.data.media_meta_json ?? null;
 
   const chatInfo = await c.env.DB.prepare(
     `SELECT c.disappearing_sec
@@ -732,7 +764,7 @@ chatRoutes.post("/messages", async (c) => {
       parsed.data.type,
       cleanBody,
       mediaKey,
-      parsed.data.media_meta_json ?? null,
+      mediaMetaJson,
       viewOnceInt,
       parsed.data.reply_to ?? null,
       expiresAt,
@@ -760,7 +792,7 @@ chatRoutes.post("/messages", async (c) => {
     type: parsed.data.type,
     body: cleanBody,
     media_key: mediaKey,
-    media_meta_json: parsed.data.media_meta_json ?? null,
+    media_meta_json: mediaMetaJson,
     view_once: parsed.data.view_once ?? false,
     forwarded: false,
     reply_to: parsed.data.reply_to ?? null,
@@ -784,7 +816,7 @@ chatRoutes.post("/messages", async (c) => {
     }
   }
   if (offlinePushIds.length > 0) {
-    const preview = formatMediaPreview(parsed.data.type, cleanBody, parsed.data.media_meta_json);
+    const preview = formatMediaPreview(parsed.data.type, cleanBody, mediaMetaJson);
     await sendFcmDataToUsers(
       c.env,
       offlinePushIds,
@@ -815,7 +847,7 @@ chatRoutes.patch("/messages/:id", async (c) => {
   }
 
   const msg = await c.env.DB.prepare(
-    "SELECT id, chat_id, sender_id, type, created_at, deleted_at FROM messages WHERE id = ?"
+    "SELECT id, chat_id, sender_id, type, body, created_at, deleted_at FROM messages WHERE id = ?"
   )
     .bind(msgId)
     .first<{
@@ -823,6 +855,7 @@ chatRoutes.patch("/messages/:id", async (c) => {
       chat_id: string;
       sender_id: string;
       type: string;
+      body: string;
       created_at: number;
       deleted_at: number | null;
     }>();
@@ -844,6 +877,16 @@ chatRoutes.patch("/messages/:id", async (c) => {
   const cleanBody = sanitizeMessageBody(parsed.data.body);
   if (!cleanBody) {
     return c.json({ error: "validation_error", message: "Pesan tidak boleh kosong." }, 400);
+  }
+  // Pesan terenkripsi tidak boleh "diturunkan" menjadi teks biasa lewat edit.
+  if ((isE2eeBody(msg.body) || isE2eeRequired(c.env)) && !isE2eeBody(cleanBody)) {
+    return c.json(
+      { error: "e2ee_required", message: "Hasil edit harus dienkripsi end-to-end." },
+      400
+    );
+  }
+  if (!isE2eeBody(cleanBody) && cleanBody.length > 4000) {
+    return c.json({ error: "validation_error", message: "Pesan terlalu panjang." }, 400);
   }
 
   await c.env.DB.prepare("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?")
@@ -1142,6 +1185,17 @@ chatRoutes.post("/messages/forward", async (c) => {
   if (src.view_once === 1) {
     return c.json({ error: "forbidden", message: "Media sekali lihat tidak dapat diteruskan." }, 400);
   }
+  // Server tidak bisa membaca atau mengenkripsi ulang pesan E2EE untuk chat tujuan.
+  // Aplikasi meneruskan pesan dengan mengirimnya sebagai pesan baru (lihat ChatRepository.forwardMessage).
+  if (isE2eeBody(src.body)) {
+    return c.json(
+      {
+        error: "e2ee_forward_client_side",
+        message: "Pesan terenkripsi diteruskan lewat aplikasi, bukan server."
+      },
+      409
+    );
+  }
 
   const sender = await c.env.DB.prepare("SELECT display_name FROM users WHERE id = ?")
     .bind(userId)
@@ -1270,8 +1324,23 @@ chatRoutes.post("/messages/scheduled", async (c) => {
   if (!cleanBody) {
     return c.json({ error: "validation_error", message: "Pesan tidak boleh kosong." }, 400);
   }
+  if (!isE2eeBody(cleanBody)) {
+    if (isE2eeRequired(c.env)) {
+      return c.json(
+        { error: "e2ee_required", message: "Perbarui aplikasi: pesan harus dienkripsi end-to-end." },
+        400
+      );
+    }
+    if (cleanBody.length > 4000) {
+      return c.json({ error: "validation_error", message: "Pesan terlalu panjang." }, 400);
+    }
+  }
 
-  const id = crypto.randomUUID();
+  const id = parsed.data.id ?? crypto.randomUUID();
+  const idTaken = await c.env.DB.prepare("SELECT 1 FROM scheduled_messages WHERE id = ?").bind(id).first();
+  if (idTaken) {
+    return c.json({ error: "conflict", message: "ID jadwal sudah dipakai." }, 409);
+  }
   await c.env.DB.prepare(
     "INSERT INTO scheduled_messages (id, chat_id, sender_id, body, send_at, sent) VALUES (?, ?, ?, ?, ?, 0)"
   )

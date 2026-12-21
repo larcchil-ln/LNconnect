@@ -29,6 +29,9 @@ import com.lnconnect.app.data.api.SendMessageRequest
 import com.lnconnect.app.data.api.StarredMessageDto
 import com.lnconnect.app.data.api.StartChatRequest
 import com.lnconnect.app.data.api.WallpaperRequest
+import com.lnconnect.app.data.crypto.E2eeCrypto
+import com.lnconnect.app.data.crypto.E2eeException
+import com.lnconnect.app.data.crypto.E2eeManager
 import com.lnconnect.app.data.db.ChatDao
 import com.lnconnect.app.data.db.ChatEntity
 import com.lnconnect.app.data.db.LocalSearchHit
@@ -81,6 +84,7 @@ class ChatRepository @Inject constructor(
     private val socketClient: RealtimeSocketClient,
     private val mediaHelper: MediaHelper,
     private val pushTokenManager: PushTokenManager,
+    private val e2ee: E2eeManager,
     private val json: Json
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -109,6 +113,8 @@ class ChatRepository @Inject constructor(
                 when (status) {
                     is SessionStatus.Authenticated -> {
                         socketClient.start()
+                        // Daftarkan kunci publik perangkat lebih dulu agar lawan bicara bisa mengenkripsi untuk kita.
+                        runCatching { e2ee.ensureReady() }
                         pushTokenManager.syncCurrentToken()
                         purgeExpiredLocalMessages()
                         refreshChats()
@@ -116,6 +122,7 @@ class ChatRepository @Inject constructor(
                     }
                     SessionStatus.Unauthenticated -> {
                         socketClient.stop()
+                        e2ee.wipe()
                         PushNotificationHelper.clearAllChatNotifications(context)
                         chatDao.deleteAllOutbox()
                         chatDao.deleteAllMessages()
@@ -156,7 +163,9 @@ class ChatRepository @Inject constructor(
                         chatDao.markViewOnceOpened(event.messageId)
                     }
                     is WsEvent.MessageEdited -> {
-                        chatDao.markMessageEdited(event.messageId, event.body, event.editedAt)
+                        val local = chatDao.getMessageById(event.messageId)
+                        val text = e2ee.decryptBodyOnly(event.chatId, event.messageId, local?.senderId, event.body)
+                        chatDao.markMessageEdited(event.messageId, text, event.editedAt)
                     }
                     is WsEvent.MessageDeleted -> {
                         evictMedia(event.messageId)
@@ -173,7 +182,12 @@ class ChatRepository @Inject constructor(
                         chatDao.updateMessageReactions(event.messageId, encoded)
                     }
                     is WsEvent.ChatPinUpdated -> {
-                        chatDao.updatePinnedBanner(event.chatId, event.messageId, event.body)
+                        // Server hanya tahu ciphertext; teks banner diambil dari pesan lokal yang sudah didekripsi.
+                        val localPinned = event.messageId?.let { chatDao.getMessageById(it) }
+                        val bannerText = localPinned
+                            ?.let { previewFor(it.type, it.body, it.mediaMetaJson).ifBlank { null } }
+                            ?: event.body
+                        chatDao.updatePinnedBanner(event.chatId, event.messageId, bannerText)
                         chatDao.syncChatMessagePinFlag(event.chatId, event.messageId)
                     }
                     is WsEvent.ChatDisappearingUpdated -> {
@@ -273,7 +287,7 @@ class ChatRepository @Inject constructor(
             if (resp.isSuccessful && body != null) {
                 val mapped = body.chats.map { dto ->
                     val existing = chatDao.getChatById(dto.id)
-                    val base = dto.toEntity(existing)
+                    val base = dto.toEntity(existing).withLocalPreviews(dto)
                     val pending = activePending(dto.id)
                     val entity = if (pending == null) base else base.copy(
                         pinned = pending.pinned ?: base.pinned,
@@ -339,7 +353,8 @@ class ChatRepository @Inject constructor(
     suspend fun sendTextMessage(
         chatId: String,
         text: String,
-        replyTo: MessageEntity? = null
+        replyTo: MessageEntity? = null,
+        forwarded: Boolean = false
     ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
@@ -361,6 +376,7 @@ class ChatRepository @Inject constructor(
             senderName = myName,
             type = "text",
             body = trimmed,
+            forwarded = forwarded,
             replyToId = replyTo?.id,
             replyToSender = replyTo?.senderName,
             replyToBody = replyTo?.body,
@@ -378,6 +394,7 @@ class ChatRepository @Inject constructor(
             createdAt = nowMs
         )
 
+        if (forwarded) e2ee.markForwarded(clientId)
         chatDao.insertOutgoingOptimistic(optimistic, outboxItem)
         socketClient.sendTyping(chatId, "idle")
 
@@ -395,7 +412,8 @@ class ChatRepository @Inject constructor(
         prepared: PreparedMedia,
         caption: String = "",
         viewOnce: Boolean = false,
-        replyTo: MessageEntity? = null
+        replyTo: MessageEntity? = null,
+        forwarded: Boolean = false
     ) {
         val tokens = tokenStore.getTokens() ?: return
         val me = authRepository.sessionStatus.value as? SessionStatus.Authenticated
@@ -419,6 +437,7 @@ class ChatRepository @Inject constructor(
             mediaMetaJson = metaJson,
             localMediaPath = prepared.file.absolutePath,
             viewOnce = viewOnce,
+            forwarded = forwarded,
             replyToId = replyTo?.id,
             replyToSender = replyTo?.senderName,
             replyToBody = replyTo?.body,
@@ -439,6 +458,7 @@ class ChatRepository @Inject constructor(
             replyToId = replyTo?.id,
             createdAt = nowMs
         )
+        if (forwarded) e2ee.markForwarded(clientId)
         chatDao.insertOutgoingOptimistic(optimistic, outboxItem)
         scope.launch {
             val allDone = flushOutbox()
@@ -452,13 +472,25 @@ class ChatRepository @Inject constructor(
         val trimmed = newBody.trim()
         if (trimmed.isEmpty()) return ApiResult.Error("Pesan tidak boleh kosong.")
         return try {
-            val resp = chatApi.editMessage(messageId, EditMessageRequest(trimmed))
+            val msg = chatDao.getMessageById(messageId) ?: return ApiResult.Error("Pesan tidak ditemukan.")
+            val myId = tokenStore.getTokens()?.userId ?: return ApiResult.Error("Sesi berakhir.")
+            val isGroup = chatDao.getChatById(msg.chatId)?.type == "group"
+            val envelope = e2ee.encryptForChat(
+                chatId = msg.chatId,
+                isGroup = isGroup,
+                messageId = messageId,
+                senderUserId = myId,
+                payload = E2eeCrypto.Payload(b = trimmed, fw = msg.forwarded)
+            )
+            val resp = chatApi.editMessage(messageId, EditMessageRequest(envelope))
             if (resp.isSuccessful) {
                 chatDao.markMessageEdited(messageId, trimmed, System.currentTimeMillis())
                 ApiResult.Success(Unit)
             } else {
                 ApiResult.Error("Gagal mengedit pesan (batas 15 menit mungkin berakhir).")
             }
+        } catch (e: E2eeException) {
+            ApiResult.Error(e.message ?: "Pesan tidak dapat dienkripsi.")
         } catch (_: Exception) {
             ApiResult.Error("Tidak dapat terhubung ke server.")
         }
@@ -551,7 +583,11 @@ class ChatRepository @Inject constructor(
             val resp = chatApi.getStarredMessages()
             val body = resp.body()
             if (resp.isSuccessful && body != null) {
-                ApiResult.Success(body.stars)
+                ApiResult.Success(
+                    body.stars.map {
+                        it.copy(body = e2ee.decryptBodyOnly(it.chatId, it.id, it.senderId, it.body))
+                    }
+                )
             } else {
                 ApiResult.Error("Gagal memuat pesan berbintang")
             }
@@ -562,16 +598,45 @@ class ChatRepository @Inject constructor(
 
     suspend fun forwardMessage(messageId: String, targetChatIds: List<String>): ApiResult<Unit> {
         if (targetChatIds.isEmpty()) return ApiResult.Error("Pilih minimal 1 tujuan.")
-        return try {
-            val resp = chatApi.forwardMessage(ForwardMessageRequest(messageId, targetChatIds))
-            if (resp.isSuccessful) {
-                refreshChats()
-                ApiResult.Success(Unit)
-            } else {
-                ApiResult.Error("Gagal meneruskan pesan (${resp.code()})")
+        // Server tidak bisa membaca pesan E2EE, jadi meneruskan = mengirim pesan baru yang
+        // dienkripsi ulang untuk chat tujuan (bukan menyalin baris di server).
+        val src = chatDao.getMessageById(messageId) ?: return ApiResult.Error("Pesan tidak ditemukan.")
+        if (src.viewOnce) return ApiResult.Error("Media sekali lihat tidak dapat diteruskan.")
+        if (src.deletedAt != null) return ApiResult.Error("Pesan sudah dihapus.")
+
+        var skippedMedia = 0
+        for (target in targetChatIds.distinct()) {
+            if (src.type == "text") {
+                sendTextMessage(target, src.body, forwarded = true)
+            } else if (!forwardMediaTo(src, target)) {
+                skippedMedia++
             }
-        } catch (_: Exception) {
-            ApiResult.Error("Koneksi internet terputus.")
+        }
+        refreshChats()
+        return if (skippedMedia == 0) ApiResult.Success(Unit)
+        else ApiResult.Error("Media belum terunduh di perangkat ini. Buka dulu medianya, lalu teruskan lagi.")
+    }
+
+    private suspend fun forwardMediaTo(src: MessageEntity, targetChatId: String): Boolean {
+        val source = src.localMediaPath?.let(::File)?.takeIf { it.exists() }
+            ?: src.mediaKey?.let(mediaCache::cachedFile)
+            ?: return false
+        val meta = parseMediaMeta(src.mediaMetaJson) ?: com.lnconnect.app.data.api.MediaMeta()
+        val safeName = meta.fileName.ifBlank { source.name }.replace('/', '_').replace('\\', '_')
+        val copy = File(context.cacheDir, "fwd_${UUID.randomUUID()}_$safeName")
+        return try {
+            source.copyTo(copy, overwrite = true)
+            sendMediaMessage(
+                chatId = targetChatId,
+                type = src.type,
+                prepared = PreparedMedia(copy, meta.mime.ifBlank { "application/octet-stream" }, meta),
+                caption = src.body,
+                forwarded = true
+            )
+            true
+        } catch (_: IOException) {
+            copy.delete()
+            false
         }
     }
 
@@ -591,13 +656,21 @@ class ChatRepository @Inject constructor(
 
     suspend fun scheduleMessage(chatId: String, body: String, sendAtMs: Long): ApiResult<ScheduledMessageDto> {
         return try {
-            val resp = chatApi.createScheduledMessage(CreateScheduledRequest(chatId, body.trim(), sendAtMs))
+            val trimmed = body.trim()
+            val myId = tokenStore.getTokens()?.userId ?: return ApiResult.Error("Sesi berakhir.")
+            val isGroup = chatDao.getChatById(chatId)?.type == "group"
+            val scheduleId = UUID.randomUUID().toString()
+            // Dienkripsi sekarang untuk perangkat anggota chat saat ini; server hanya menyimpan ciphertext.
+            val envelope = e2ee.encryptForChat(chatId, isGroup, scheduleId, myId, E2eeCrypto.Payload(b = trimmed))
+            val resp = chatApi.createScheduledMessage(CreateScheduledRequest(scheduleId, chatId, envelope, sendAtMs))
             val resBody = resp.body()
             if (resp.isSuccessful && resBody != null) {
-                ApiResult.Success(resBody.scheduled)
+                ApiResult.Success(resBody.scheduled.copy(body = trimmed))
             } else {
                 ApiResult.Error("Gagal menjadwalkan pesan (${resp.code()})")
             }
+        } catch (e: E2eeException) {
+            ApiResult.Error(e.message ?: "Pesan tidak dapat dienkripsi.")
         } catch (_: Exception) {
             ApiResult.Error("Koneksi internet terputus.")
         }
@@ -608,7 +681,12 @@ class ChatRepository @Inject constructor(
             val resp = chatApi.getScheduledMessages(chatId)
             val resBody = resp.body()
             if (resp.isSuccessful && resBody != null) {
-                ApiResult.Success(resBody.scheduled)
+                val myId = tokenStore.getTokens()?.userId
+                ApiResult.Success(
+                    resBody.scheduled.map {
+                        it.copy(body = e2ee.decryptBodyOnly(it.chatId, it.id, myId, it.body))
+                    }
+                )
             } else {
                 ApiResult.Error("Gagal memuat jadwal pesan")
             }
@@ -653,27 +731,40 @@ class ChatRepository @Inject constructor(
     suspend fun flushOutbox(): Boolean = outboxMutex.withLock {
         val pending = chatDao.getPendingOutbox()
         if (pending.isEmpty()) return@withLock true
+        val myId = tokenStore.getTokens()?.userId ?: return@withLock false
 
         var allSuccess = true
         for (item in pending) {
             try {
                 var uploadedKey = item.mediaKey
-                if (item.mediaLocalPath != null && uploadedKey == null) {
-                    val file = File(item.mediaLocalPath)
+                // Media diunggah sebagai blob terenkripsi; kuncinya hanya dikirim di dalam amplop pesan.
+                val needsUpload = item.mediaLocalPath != null &&
+                    (uploadedKey == null || !e2ee.hasFileKey(uploadedKey))
+                if (needsUpload) {
+                    val file = File(item.mediaLocalPath!!)
                     if (!file.exists()) {
                         chatDao.updateMessageStatus(item.clientId, MessageDeliveryStatus.FAILED.name)
                         chatDao.removeOutbox(item.clientId)
                         continue
                     }
-                    val uploadResp = uploadSingleFile(
-                        file = file,
-                        mime = item.mediaMime ?: "application/octet-stream",
-                        kind = item.type,
-                        chatId = item.chatId
-                    )
+                    val fileKey = e2ee.newFileKey()
+                    val blob = File(context.cacheDir, "e2ee_${item.clientId}.tmp")
+                    val uploadResp = try {
+                        e2ee.encryptFile(file, blob, fileKey)
+                        uploadSingleFile(
+                            file = blob,
+                            mime = E2eeCrypto.BLOB_MIME,
+                            kind = item.type,
+                            chatId = item.chatId
+                        )
+                    } finally {
+                        blob.delete()
+                    }
                     val uploadBody = uploadResp.body()
                     if (uploadResp.isSuccessful && uploadBody != null) {
                         uploadedKey = uploadBody.key
+                        // Simpan kunci SEGERA: bila pengiriman pesan gagal dan diulang, blob yang sama tetap bisa dibuka.
+                        e2ee.rememberFileKey(uploadedKey, fileKey, item.mediaMime ?: "application/octet-stream")
                         chatDao.updateOutboxMediaKey(item.clientId, uploadedKey)
                     } else if (uploadResp.code() in 400..499 && uploadResp.code() != 401 && uploadResp.code() != 429) {
                         chatDao.updateMessageStatus(item.clientId, MessageDeliveryStatus.FAILED.name)
@@ -686,14 +777,28 @@ class ChatRepository @Inject constructor(
                     }
                 }
 
+                val isGroup = chatDao.getChatById(item.chatId)?.type == "group"
+                val envelope = e2ee.encryptForChat(
+                    chatId = item.chatId,
+                    isGroup = isGroup,
+                    messageId = item.clientId,
+                    senderUserId = myId,
+                    payload = E2eeCrypto.Payload(
+                        b = item.body,
+                        m = item.mediaMetaJson,
+                        f = uploadedKey?.let { e2ee.fileKeyB64(it) },
+                        fw = e2ee.isForwarded(item.clientId)
+                    )
+                )
                 val resp = chatApi.sendMessage(
                     SendMessageRequest(
                         chatId = item.chatId,
                         clientId = item.clientId,
                         type = item.type,
-                        body = item.body,
+                        body = envelope,
                         mediaKey = uploadedKey,
-                        mediaMetaJson = item.mediaMetaJson,
+                        // Metadata media ada di dalam amplop; server tidak menerima salinan apa pun.
+                        mediaMetaJson = null,
                         viewOnce = item.viewOnce,
                         replyTo = item.replyToId
                     )
@@ -710,6 +815,7 @@ class ChatRepository @Inject constructor(
                     chatDao.upsertMessage(synced)
                     purgeHidden()
                     chatDao.removeOutbox(item.clientId)
+                    e2ee.clearForwarded(item.clientId)
                     chatDao.raiseChatLastMessageStatus(listOf(synced.id), synced.status, MessageDeliveryStatus.fromApi(synced.status).rank)
                 } else if (resp.code() in 400..499 && resp.code() != 401 && resp.code() != 429) {
                     chatDao.updateMessageStatus(item.clientId, MessageDeliveryStatus.FAILED.name)
@@ -718,6 +824,11 @@ class ChatRepository @Inject constructor(
                     chatDao.recordOutboxFailure(item.clientId, "HTTP ${resp.code()}")
                     allSuccess = false
                 }
+            } catch (e: E2eeException) {
+                // Permanen: penerima belum punya kunci, atau kunci anggota chat berubah. Jangan kirim tanpa enkripsi.
+                chatDao.updateMessageStatus(item.clientId, MessageDeliveryStatus.FAILED.name)
+                chatDao.removeOutbox(item.clientId)
+                e2ee.clearForwarded(item.clientId)
             } catch (e: Exception) {
                 chatDao.recordOutboxFailure(item.clientId, e.message)
                 allSuccess = false
@@ -1011,7 +1122,11 @@ class ChatRepository @Inject constructor(
         if (cleaned.length < 2) return emptyList()
         return runCatching {
             val resp = chatApi.searchMessages(cleaned)
-            if (resp.isSuccessful) resp.body()?.results.orEmpty() else emptyList()
+            if (resp.isSuccessful) {
+                resp.body()?.results.orEmpty().map {
+                    it.copy(body = e2ee.decryptBodyOnly(it.chatId, it.id, it.senderId, it.body))
+                }
+            } else emptyList()
         }.getOrDefault(emptyList())
     }
 
@@ -1041,16 +1156,8 @@ class ChatRepository @Inject constructor(
         val isFromPeer = dto.senderId != myId
         val isCurrentlyOpen = openChatId == dto.chatId
 
-        val incomingMeta = parseMediaMeta(dto.mediaMetaJson)
-        val previewBody = dto.body.ifBlank {
-            when (dto.type) {
-                "image" -> if (incomingMeta?.isSticker == true) "😊 Stiker" else "📷 Foto"
-                "video" -> if (incomingMeta?.isVideoNote == true) "🎬 Catatan video" else "🎥 Video"
-                "audio" -> if (incomingMeta?.waveform.isNullOrEmpty()) "🎵 Audio" else "🎤 Pesan suara"
-                "file" -> "📎 ${incomingMeta?.fileName?.ifBlank { "Berkas" } ?: "Berkas"}"
-                else -> ""
-            }
-        }
+        // Gunakan isi yang sudah didekripsi (entity), bukan field mentah dari server.
+        val previewBody = previewFor(dto.type, entity.body, entity.mediaMetaJson)
 
         if (existingChat != null) {
             val nextUnread = when {
@@ -1158,28 +1265,71 @@ class ChatRepository @Inject constructor(
         typingLabel = existing?.typingLabel
     )
 
-    private fun MessageDto.toEntity() = MessageEntity(
-        id = id,
-        chatId = chatId,
-        senderId = senderId,
-        senderName = senderName,
-        type = type,
-        body = body,
-        mediaKey = mediaKey,
-        mediaMetaJson = mediaMetaJson,
-        viewOnce = viewOnce,
-        forwarded = forwarded,
-        replyToId = replyTo,
-        status = MessageDeliveryStatus.fromApi(status).name,
-        createdAt = createdAt,
-        editedAt = editedAt,
-        deletedAt = deletedAt,
-        expiresAt = expiresAt,
-        reactionsJson = if (reactions.isEmpty()) null else json.encodeToString(reactions),
-        isStarred = isStarred,
-        isPinned = isPinned,
-        isOutbox = false
-    )
+    /** Mendekripsi amplop E2EE (bila ada) sebelum pesan masuk ke database lokal. */
+    private fun MessageDto.toEntity(): MessageEntity {
+        val content = e2ee.resolveContent(
+            chatId = chatId,
+            messageId = id,
+            senderUserId = senderId,
+            body = body,
+            mediaKey = mediaKey,
+            serverMediaMetaJson = mediaMetaJson,
+            serverForwarded = forwarded
+        )
+        return MessageEntity(
+            id = id,
+            chatId = chatId,
+            senderId = senderId,
+            senderName = senderName,
+            type = type,
+            body = content.body,
+            mediaKey = mediaKey,
+            mediaMetaJson = content.mediaMetaJson,
+            viewOnce = viewOnce,
+            forwarded = content.forwarded,
+            replyToId = replyTo,
+            status = MessageDeliveryStatus.fromApi(status).name,
+            createdAt = createdAt,
+            editedAt = editedAt,
+            deletedAt = deletedAt,
+            expiresAt = expiresAt,
+            reactionsJson = if (reactions.isEmpty()) null else json.encodeToString(reactions),
+            isStarred = isStarred,
+            isPinned = isPinned,
+            isOutbox = false
+        )
+    }
+
+    /** Teks pratinjau (daftar chat, banner sematan) dari isi pesan yang sudah dibuka. */
+    private fun previewFor(type: String, body: String, metaJson: String?): String {
+        if (body.isNotBlank()) return body
+        val meta = parseMediaMeta(metaJson)
+        return when (type) {
+            "image" -> if (meta?.isSticker == true) "😊 Stiker" else "📷 Foto"
+            "video" -> if (meta?.isVideoNote == true) "🎬 Catatan video" else "🎥 Video"
+            "audio" -> if (meta?.waveform.isNullOrEmpty()) "🎵 Audio" else "🎤 Pesan suara"
+            "file" -> "📎 ${meta?.fileName?.ifBlank { "Berkas" } ?: "Berkas"}"
+            else -> ""
+        }
+    }
+
+    /**
+     * Server hanya memegang ciphertext, jadi pratinjau dari server generik ("🔒 Pesan terenkripsi").
+     * Bila pesannya ada di database lokal (sudah didekripsi), pakai teks aslinya.
+     */
+    private suspend fun ChatEntity.withLocalPreviews(dto: ChatDto): ChatEntity {
+        var result = this
+        dto.lastMessageId?.let { chatDao.getMessageById(it) }
+            ?.takeIf { it.deletedAt == null }
+            ?.let { previewFor(it.type, it.body, it.mediaMetaJson) }
+            ?.takeIf { it.isNotBlank() }
+            ?.let { result = result.copy(lastMessageText = it) }
+        dto.pinnedMessageId?.let { chatDao.getMessageById(it) }
+            ?.let { previewFor(it.type, it.body, it.mediaMetaJson) }
+            ?.takeIf { it.isNotBlank() }
+            ?.let { result = result.copy(pinnedMessageBody = it) }
+        return result
+    }
 
     companion object {
         private val WORKER_SAFE_UPLOAD_MIMES = setOf(
@@ -1197,7 +1347,8 @@ class ChatRepository @Inject constructor(
             "application/pdf",
             "text/plain",
             "application/zip",
-            "application/octet-stream"
+            "application/octet-stream",
+            E2eeCrypto.BLOB_MIME
         )
     }
 }

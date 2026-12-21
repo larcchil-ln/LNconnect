@@ -9,6 +9,7 @@ import { statusRoutes } from "./routes/status";
 import { callRoutes } from "./routes/calls";
 import { pushRoutes } from "./routes/push";
 import { aiRoutes } from "./routes/ai";
+import { e2eeRoutes } from "./routes/e2ee";
 import { verifyJwt } from "./lib/crypto";
 import { cleanupExpiredContent, flushDueScheduledMessages } from "./lib/scheduledHelper";
 import { UserHub } from "./durable/UserHub";
@@ -97,6 +98,7 @@ app.route("/api", statusRoutes);
 app.route("/api", callRoutes);
 app.route("/api", pushRoutes);
 app.route("/api", aiRoutes);
+app.route("/api", e2eeRoutes);
 
 app.notFound((c) => c.json({ error: "not_found", message: "Endpoint tidak ditemukan." }, 404));
 

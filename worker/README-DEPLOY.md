@@ -59,3 +59,11 @@ Catat URL Worker yang muncul (contoh: `https://lnconnect-api.<subdomain>.workers
 curl https://lnconnect-api.<subdomain>.workers.dev/api/health
 ```
 Pastikan respons JSON berisi `{"ok":true,"service":"lnconnect-api","version":"1.6.0"}`.
+
+## Enkripsi end-to-end (E2EE)
+
+1. Terapkan migrasi `migrations/0003_e2ee.sql` (`npx wrangler d1 migrations apply DB --remote`). Database baru: `schema.sql` sudah memuat tabel `e2ee_devices`.
+2. Deploy Worker dengan `E2EE_REQUIRED = "0"` (di `wrangler.toml`) selama masa transisi.
+3. Setelah pengguna memperbarui aplikasi, ubah menjadi `"1"` dan deploy ulang agar server menolak pesan non-terenkripsi.
+
+Lihat `docs/E2EE.md` untuk rancangan dan batasannya.

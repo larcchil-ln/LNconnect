@@ -195,6 +195,8 @@ data class StarredMessagesResponse(
 
 @Serializable
 data class CreateScheduledRequest(
+    /** ID dibuat klien; ikut terikat ke ciphertext (AAD) dan dipakai sebagai ID pesan saat terkirim. */
+    val id: String? = null,
     @SerialName("chat_id") val chatId: String,
     val body: String,
     @SerialName("send_at") val sendAt: Long
