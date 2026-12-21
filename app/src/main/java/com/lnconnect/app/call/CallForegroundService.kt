@@ -44,7 +44,10 @@ class CallForegroundService : Service() {
                 val peerName = intent.getStringExtra(EXTRA_PEER_NAME) ?: "Panggilan LNConnect"
                 val isVideo = intent.getBooleanExtra(EXTRA_IS_VIDEO, false)
                 val connectedAt = intent.getLongExtra(EXTRA_CONNECTED_AT, 0L)
-                val notification = buildOngoingNotification(peerName, isVideo, connectedAt)
+                val notification = buildOngoingNotification(
+                    peerName, isVideo, connectedAt,
+                    intent.getStringExtra(EXTRA_STATUS) ?: "Menghubungkan…"
+                )
 
                 val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
@@ -89,7 +92,7 @@ class CallForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun buildOngoingNotification(peerName: String, isVideo: Boolean, connectedAt: Long): Notification {
+    private fun buildOngoingNotification(peerName: String, isVideo: Boolean, connectedAt: Long, status: String): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_CALL_ACTION, "open")
@@ -113,12 +116,23 @@ class CallForegroundService : Service() {
 
         val connected = connectedAt > 0L
         val subtitle = when {
-            !connected -> "Menghubungkan…"
+            !connected -> status
             isVideo -> "Panggilan video berlangsung"
             else -> "Panggilan suara berlangsung"
         }
+        // CallStyle = Android 12+ menampilkan pil panggilan (ikon telepon + waktu) di status bar.
+        val person = androidx.core.app.Person.Builder().setName(peerName).setImportant(true).build()
         return NotificationCompat.Builder(this, CHANNEL_ONGOING)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setStyle(
+                NotificationCompat.CallStyle.forOngoingCall(person, hangupPending)
+                    .setIsVideo(isVideo)
+            )
+            // Hijau kebiruan; warna pil akhirnya tetap ditentukan sistem HP.
+            .setColor(0xFF00BFA5.toInt())
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            // Android 16+: minta dipromosikan jadi Live Update (chip status bar).
+            .addExtras(android.os.Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
             .setContentTitle(peerName)
             .setContentText(subtitle)
             .setOngoing(true)
@@ -136,12 +150,11 @@ class CallForegroundService : Service() {
             }
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setContentIntent(openPending)
-            .addAction(0, "Akhiri", hangupPending)
             .build()
     }
 
     companion object {
-        const val CHANNEL_ONGOING = "lnconnect_calls_ongoing"
+        const val CHANNEL_ONGOING = "lnconnect_calls_ongoing_v2"
         const val CHANNEL_INCOMING = "lnconnect_calls_incoming"
         const val NOTIF_ONGOING_ID = 4101
         const val NOTIF_INCOMING_ID = 4102
@@ -151,6 +164,7 @@ class CallForegroundService : Service() {
         const val ACTION_HANGUP = "com.lnconnect.app.action.CALL_HANGUP"
         const val ACTION_STOP = "com.lnconnect.app.action.CALL_STOP"
 
+        const val EXTRA_STATUS = "extra_status"
         const val EXTRA_PEER_NAME = "extra_peer_name"
         const val EXTRA_IS_VIDEO = "extra_is_video"
         const val EXTRA_CONNECTED_AT = "extra_connected_at"
@@ -164,10 +178,11 @@ class CallForegroundService : Service() {
                     NotificationChannel(
                         CHANNEL_ONGOING,
                         "Panggilan Berlangsung",
-                        NotificationManager.IMPORTANCE_LOW
+                        NotificationManager.IMPORTANCE_DEFAULT
                     ).apply {
                         description = "Notifikasi saat panggilan suara atau video aktif"
                         setSound(null, null)
+                        enableVibration(false)
                     }
                 )
             }
@@ -244,7 +259,7 @@ class CallForegroundService : Service() {
             val builder = NotificationCompat.Builder(context, CHANNEL_INCOMING)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(callerName)
-                .setContentText(if (isVideo) "Panggilan video masuk..." else "Panggilan suara masuk...")
+                .setContentText(if (isVideo) "Berdering… Panggilan video masuk" else "Berdering… Panggilan suara masuk")
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setOngoing(true)

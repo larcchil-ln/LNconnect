@@ -355,17 +355,82 @@ class CallAudioController @Inject constructor(
         }
     }
 
+    private var connectingJob: Job? = null
+    private var savedCallVolume: Int? = null
+
+    /** Nada berdering di penelepon; dibuat keras kalau memakai loudspeaker. */
     fun startOutgoingRingback() {
         stopTones()
         ringbackJob = scope.launch {
-            runCatching {
-                val tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 55)
-                toneGenerator = tg
-                while (isActive) {
-                    tg.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1000)
-                    delay(3200)
+            while (isActive) {
+                runCatching {
+                    val route = _currentRoute.value
+                    val loud = route == CallAudioRoute.SPEAKER || route == CallAudioRoute.BT_SPEAKER
+                    boostCallVolume(route == CallAudioRoute.SPEAKER)
+                    val stream = if (route == CallAudioRoute.BT_SPEAKER) AudioManager.STREAM_MUSIC
+                        else AudioManager.STREAM_VOICE_CALL
+                    // Dibuat ulang tiap putaran supaya ikut saat speaker dinyalakan/dimatikan.
+                    toneGenerator?.release()
+                    toneGenerator = ToneGenerator(stream, if (loud) ToneGenerator.MAX_VOLUME else 55)
+                    toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1000)
                 }
+                delay(3200)
             }
+        }
+    }
+
+    private fun boostCallVolume(speaker: Boolean) {
+        val am = audioManager ?: return
+        if (!speaker) {
+            restoreCallVolume()
+        } else if (savedCallVolume == null) {
+            savedCallVolume = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL)
+            am.setStreamVolume(
+                AudioManager.STREAM_VOICE_CALL,
+                am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL),
+                0
+            )
+        }
+    }
+
+    private fun restoreCallVolume() {
+        val volume = savedCallVolume ?: return
+        savedCallVolume = null
+        runCatching { audioManager?.setStreamVolume(AudioManager.STREAM_VOICE_CALL, volume, 0) }
+    }
+
+    /** "Tut-tut" pendek selama menghubungkan. */
+    fun startConnectingTone() {
+        connectingJob?.cancel()
+        connectingJob = scope.launch {
+            var tg: ToneGenerator? = null
+            try {
+                tg = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70) }.getOrNull()
+                while (isActive) {
+                    delay(400)
+                    tg?.startTone(ToneGenerator.TONE_PROP_BEEP2, 250)
+                    delay(1_100)
+                }
+            } finally {
+                tg?.release()
+            }
+        }
+    }
+
+    fun stopConnectingTone() {
+        connectingJob?.cancel()
+        connectingJob = null
+    }
+
+    /** Nada terputus. Sengaja tidak ikut dihentikan release(). */
+    fun playEndTone() {
+        scope.launch {
+            delay(250)
+            val tg = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 80) }.getOrNull()
+                ?: return@launch
+            tg.startTone(ToneGenerator.TONE_CDMA_CALLDROP_LITE, 900)
+            delay(1_100)
+            tg.release()
         }
     }
 
@@ -379,6 +444,7 @@ class CallAudioController @Inject constructor(
             toneGenerator?.release()
         }
         toneGenerator = null
+        restoreCallVolume()
         runCatching { getVibrator()?.cancel() }
     }
 
@@ -393,6 +459,7 @@ class CallAudioController @Inject constructor(
         a2dpSeen = false
         a2dpMiss = 0
         _hasBtSpeaker.value = false
+        stopConnectingTone()
         stopTones()
         val am = audioManager ?: return
         runCatching {

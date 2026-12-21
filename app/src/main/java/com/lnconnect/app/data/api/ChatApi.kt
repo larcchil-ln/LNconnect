@@ -180,6 +180,9 @@ interface ChatApi {
     @POST("api/calls/start")
     suspend fun startCall(@Body request: StartCallRequest): Response<StartCallResponse>
 
+    @GET("api/calls/{id}/sync")
+    suspend fun syncCall(@Path("id") callId: String): Response<com.lnconnect.app.data.api.CallSyncResponse>
+
     @POST("api/calls/{id}/accept")
     suspend fun acceptCall(@Path("id") callId: String): Response<AcceptCallResponse>
 

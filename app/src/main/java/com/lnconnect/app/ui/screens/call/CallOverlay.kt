@@ -19,6 +19,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -521,8 +524,22 @@ private fun ActiveCallScreen(
     }
     val localMirror = call.isFrontCamera
 
+    // Video tersambung: header & tombol sembunyi sendiri, ketuk layar untuk memunculkan.
+    val autoHide = isVideoCall && connected && mainTrack != null
+    var controlsShown by remember(call.callId) { mutableStateOf(true) }
+    val showControls = !autoHide || controlsShown
+    LaunchedEffect(
+        autoHide, controlsShown, panel, swapped,
+        call.isMuted, call.isCameraEnabled, call.isFrontCamera, call.audioRoute
+    ) {
+        if (autoHide && controlsShown && panel == CallPanel.NONE) {
+            delay(4_000)
+            controlsShown = false
+        }
+    }
+
     val statusLabel = when (call.phase) {
-        CallPhase.RINGING_OUTGOING -> "Memanggil..."
+        CallPhase.RINGING_OUTGOING -> if (call.peerRinging) "Berdering..." else "Memanggil..."
         CallPhase.RINGING_INCOMING -> "Panggilan masuk..."
         CallPhase.CONNECTING -> "Menghubungkan..."
         CallPhase.CONNECTED -> formatCallTimer(call.elapsedSec)
@@ -575,20 +592,16 @@ private fun ActiveCallScreen(
                 }
             }
         } else {
-            val canEdit = mainIsLocal && isVideoCall && connected
             CallVideoStage(
                 local = if (hasLocal) StageVideo(localVideoTrack, call.localFilter, localMirror) else null,
                 remote = if (hasRemote) StageVideo(remoteVideoTrack, call.remoteFilter, false) else null,
                 localIsMain = mainIsLocal,
                 eglContext = eglContext,
-                onMainTap = if (canEdit) {
+                showScrim = showControls,
+                onMainTap = if (autoHide) {
                     {
-                    if (panel == CallPanel.FILTER) {
-                        panel = CallPanel.NONE
-                    } else {
-                        swapped = true
-                        panel = CallPanel.FILTER
-                    }
+                        if (panel != CallPanel.NONE) panel = CallPanel.NONE
+                        else controlsShown = !controlsShown
                     }
                 } else null,
                 onPipTap = {
@@ -605,6 +618,12 @@ private fun ActiveCallScreen(
 
         FloatingReactions(events = reactions, modifier = Modifier.fillMaxSize())
 
+        AnimatedVisibility(
+            visible = showControls,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it }
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -646,11 +665,16 @@ private fun ActiveCallScreen(
                     .background(qualityColor)
             )
         }
+        }
 
+        AnimatedVisibility(
+            visible = showControls,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it }
+        ) {
         Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -812,6 +836,7 @@ private fun ActiveCallScreen(
                     }
                 }
             }
+        }
         }
     }
 }

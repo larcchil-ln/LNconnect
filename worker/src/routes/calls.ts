@@ -18,6 +18,7 @@ const signalSchema = z.object({
     "answer",
     "ice",
     "renegotiate",
+    "ringing",
     "mute_state",
     "video_state"
   ]),
@@ -415,6 +416,28 @@ callRoutes.post("/calls/:id/end", async (c) => {
   }
 
   return c.json({ ok: true });
+});
+
+// Cadangan bila WebSocket putus: HP mengambil ulang sinyal yang terlewat.
+callRoutes.get("/calls/:id/sync", async (c) => {
+  const { userId } = c.get("auth");
+  const callId = c.req.param("id");
+  const call = await c.env.DB.prepare(
+    "SELECT caller_id, callee_id, state FROM calls WHERE id = ?"
+  )
+    .bind(callId)
+    .first<{ caller_id: string; callee_id: string | null; state: string }>();
+
+  if (!call || (call.caller_id !== userId && call.callee_id !== userId)) {
+    return c.json({ error: "not_found", message: "Panggilan tidak ditemukan." }, 404);
+  }
+
+  const roomStub = c.env.CALL_ROOM.get(c.env.CALL_ROOM.idFromName(callId));
+  const res = await roomStub.fetch(
+    `https://call-room.internal/sync?user=${encodeURIComponent(userId)}`
+  );
+  const data = (await res.json()) as Record<string, unknown>;
+  return c.json({ ...data, state: call.state });
 });
 
 callRoutes.post("/calls/:id/signal", async (c) => {

@@ -51,7 +51,8 @@ fun CallVideoStage(
     eglContext: EglBase.Context?,
     onMainTap: (() -> Unit)?,
     onPipTap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showScrim: Boolean = true
 ) {
     val density = LocalDensity.current
     val statusBar = WindowInsets.statusBars.getTop(density)
@@ -80,7 +81,7 @@ fun CallVideoStage(
         val bothVisible = local != null && remote != null
 
         // Lapisan gelap agar nama dan tombol tetap terbaca, di bawah kotak kecil.
-        Box(
+        if (showScrim) Box(
             Modifier
                 .fillMaxSize()
                 .zIndex(1f)

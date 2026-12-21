@@ -394,6 +394,8 @@ private fun CallTopBanner(
     val colors = LNTheme.colors
     val status = when {
         call.phase == CallPhase.CONNECTED -> formatCallTimer(call.elapsedSec)
+        call.phase == CallPhase.CONNECTING -> "Menghubungkan…"
+        call.peerRinging -> "Berdering…"
         call.kind == "video" -> "Memanggil video…"
         else -> "Memanggil…"
     }

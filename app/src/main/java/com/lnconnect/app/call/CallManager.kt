@@ -79,7 +79,9 @@ data class ActiveCallState(
     val endMessage: String? = null,
     val localFilter: String = "",
     val remoteFilter: String = "",
-    val effects: VideoEffects = VideoEffects()
+    val effects: VideoEffects = VideoEffects(),
+    /** HP lawan sudah menerima panggilan (status "Berdering"). */
+    val peerRinging: Boolean = false
 )
 
 private const val RING_TIMEOUT_MS = 60_000L
@@ -115,7 +117,14 @@ class CallManager @Inject constructor(
     private var outgoingBufferedOfferSdp: String? = null
     private var pendingIncomingOfferSdp: String? = null
 
+    private var sessionCallId: String? = null
+    private var appliedOfferSdp: String? = null
+    private var appliedAnswerSdp: String? = null
+    private val appliedIce = mutableSetOf<String>()
+
     init {
+        observeSignalSync()
+        observeCallSounds()
         // Rutingan audio: speaker Bluetooth (A2DP) untuk suara, mikrofon tetap HP.
         audioController.sink = webRtcClient
         webRtcClient.btSpeakerProvider = { audioController.isBtSpeakerAvailable() }
@@ -167,6 +176,81 @@ class CallManager @Inject constructor(
                 } == null
                 if (gaveUp) hangUp("Koneksi terputus")
             }
+    }
+
+    /** Selama belum tersambung, ambil ulang sinyal yang mungkin terlewat di WebSocket. */
+    private fun observeSignalSync() {
+        scope.launch {
+            _activeCall.map { it?.callId to it?.phase }
+                .distinctUntilChanged()
+                .collectLatest { (callId, phase) ->
+                    if (callId == null ||
+                        (phase != CallPhase.RINGING_OUTGOING && phase != CallPhase.CONNECTING)
+                    ) return@collectLatest
+                    while (true) {
+                        delay(1_500)
+                        val sync = callRepository.syncCall(callId) ?: continue
+                        // Diproses di coroutine lain: perubahan fase membatalkan loop ini.
+                        scope.launch { applySync(callId, sync) }
+                    }
+                }
+        }
+    }
+
+    private fun applySync(callId: String, sync: com.lnconnect.app.data.api.CallSyncResponse) {
+        val current = _activeCall.value ?: return
+        if (current.callId != callId || current.phase == CallPhase.ENDED) return
+        if (sync.state == "ended" || sync.state == "rejected" || sync.state == "missed") {
+            handleRemoteEnded(callId, sync.state)
+            return
+        }
+        if (sync.ringing) markPeerRinging()
+        if (sync.state == "active") handleRemoteAccepted(callId)
+        sync.offer?.sdp?.let { applyOffer(callId, it) }
+        sync.answer?.sdp?.let { applyAnswer(it) }
+        sync.ice.forEach { applyIce(it.sdpMid, it.sdpMlineIndex, it.candidate) }
+    }
+
+    private fun applyOffer(callId: String, sdp: String) {
+        if (sessionCallId != callId) {
+            pendingIncomingOfferSdp = sdp
+            return
+        }
+        if (sdp == appliedOfferSdp) return
+        appliedOfferSdp = sdp
+        processOfferAndSendAnswer(callId, sdp)
+    }
+
+    private fun applyAnswer(sdp: String) {
+        if (sessionCallId == null || sdp == appliedAnswerSdp) return
+        appliedAnswerSdp = sdp
+        webRtcClient.setRemoteAnswer(sdp)
+    }
+
+    private fun applyIce(mid: String?, index: Int?, candidate: String?) {
+        if (sessionCallId == null || mid == null || index == null || candidate.isNullOrBlank()) return
+        if (appliedIce.add("$mid|$index|$candidate")) {
+            webRtcClient.addRemoteIceCandidate(mid, index, candidate)
+        }
+    }
+
+    private fun markPeerRinging() {
+        val current = _activeCall.value ?: return
+        if (current.phase != CallPhase.RINGING_OUTGOING || current.peerRinging) return
+        _activeCall.update { it?.copy(peerRinging = true) }
+        startOngoingFgs(current.peerName, current.kind == "video")
+    }
+
+    private fun observeCallSounds() {
+        scope.launch {
+            _activeCall.map { it?.phase }
+                .distinctUntilChanged()
+                .collect { phase ->
+                    if (phase == CallPhase.CONNECTING) audioController.startConnectingTone()
+                    else audioController.stopConnectingTone()
+                    if (phase == CallPhase.ENDED) audioController.playEndTone()
+                }
+        }
     }
 
     private fun observeFx() {
@@ -299,6 +383,10 @@ class CallManager @Inject constructor(
             callerName = call.peerDisplayName,
             isVideo = call.kind == "video"
         )
+        // Beri tahu penelepon bahwa HP ini sudah berdering.
+        scope.launch {
+            callRepository.sendSignal(call.id, CallSignalRequest(signalType = "ringing"))
+        }
     }
 
     fun startOutgoingCall(
@@ -400,16 +488,9 @@ class CallManager @Inject constructor(
 
                     val offerSdp = data.lastOffer?.sdp ?: pendingIncomingOfferSdp
                     if (!offerSdp.isNullOrBlank()) {
-                        processOfferAndSendAnswer(current.callId, offerSdp)
+                        applyOffer(current.callId, offerSdp)
                     }
-                    data.pendingIce.forEach { ice ->
-                        val cand = ice.candidate
-                        val mid = ice.sdpMid
-                        val idx = ice.sdpMlineIndex
-                        if (!cand.isNullOrBlank() && mid != null && idx != null) {
-                            webRtcClient.addRemoteIceCandidate(mid, idx, cand)
-                        }
-                    }
+                    data.pendingIce.forEach { applyIce(it.sdpMid, it.sdpMlineIndex, it.candidate) }
                 }
                 is ApiResult.Error -> {
                     finishCallLocally(res.message)
@@ -447,6 +528,7 @@ class CallManager @Inject constructor(
         if (current.callId != callId || current.phase != CallPhase.RINGING_OUTGOING) return
         audioController.stopTones()
         _activeCall.update { it?.copy(phase = CallPhase.CONNECTING) }
+        startOngoingFgs(current.peerName, current.kind == "video")
         outgoingBufferedOfferSdp?.let { sdp ->
             scope.launch {
                 callRepository.sendSignal(
@@ -479,18 +561,19 @@ class CallManager @Inject constructor(
                 if (current.phase == CallPhase.RINGING_INCOMING) {
                     pendingIncomingOfferSdp = sdp
                 } else {
-                    processOfferAndSendAnswer(event.callId, sdp)
+                    applyOffer(event.callId, sdp)
                 }
             }
+            "ringing" -> markPeerRinging()
             "answer" -> {
                 val sdp = sig.sdp ?: return
-                webRtcClient.setRemoteAnswer(sdp)
+                applyAnswer(sdp)
             }
             "ice" -> {
                 val cand = sig.candidate ?: return
                 val mid = sig.sdpMid ?: return
                 val idx = sig.sdpMlineIndex ?: return
-                webRtcClient.addRemoteIceCandidate(mid, idx, cand)
+                applyIce(mid, idx, cand)
             }
             "mute_state" -> {
                 val muted = sig.audioMuted ?: return
@@ -516,6 +599,10 @@ class CallManager @Inject constructor(
         isVideo: Boolean,
         isCaller: Boolean
     ) {
+        sessionCallId = null
+        appliedOfferSdp = null
+        appliedAnswerSdp = null
+        appliedIce.clear()
         webRtcClient.startPeerSession(
             iceServersDto = iceServers,
             isVideo = isVideo,
@@ -584,6 +671,7 @@ class CallManager @Inject constructor(
                 }
             }
         )
+        sessionCallId = callId
     }
 
     private fun processOfferAndSendAnswer(callId: String, offerSdp: String) {
@@ -688,6 +776,15 @@ class CallManager @Inject constructor(
         val intent = Intent(context, CallForegroundService::class.java).apply {
             action = CallForegroundService.ACTION_START_ONGOING
             putExtra(CallForegroundService.EXTRA_PEER_NAME, peerName)
+            val state = _activeCall.value
+            putExtra(
+                CallForegroundService.EXTRA_STATUS,
+                when {
+                    state?.phase != CallPhase.RINGING_OUTGOING -> "Menghubungkan…"
+                    state?.peerRinging == true -> "Berdering…"
+                    else -> "Memanggil…"
+                }
+            )
             putExtra(CallForegroundService.EXTRA_IS_VIDEO, isVideo)
             putExtra(CallForegroundService.EXTRA_CONNECTED_AT, _activeCall.value?.connectedAtMs ?: 0L)
         }
@@ -702,6 +799,7 @@ class CallManager @Inject constructor(
         timerJob = null
         outgoingBufferedOfferSdp = null
         pendingIncomingOfferSdp = null
+        sessionCallId = null
 
         _activeCall.update { state ->
             state?.copy(

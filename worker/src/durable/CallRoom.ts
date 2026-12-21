@@ -14,6 +14,9 @@ interface CallSessionState {
   answeredAt: number | null;
   lastOffer: Record<string, unknown> | null;
   pendingIce: Record<string, unknown>[];
+  calleeIce?: Record<string, unknown>[];
+  answer?: Record<string, unknown> | null;
+  ringing?: boolean;
 }
 
 export class CallRoom extends DurableObject<Env> {
@@ -63,22 +66,41 @@ export class CallRoom extends DurableObject<Env> {
     }
 
     if (url.pathname === "/signal" && request.method === "POST") {
+      // Baca body DULU: menunggu body di antara get & put membuat sinyal yang datang
+      // bersamaan saling menimpa (offer bisa hilang).
+      const payload = (await request.json()) as Record<string, unknown>;
       const session = await this.ctx.storage.get<CallSessionState>("session");
       if (!session || session.state === "ended") {
         return Response.json({ ok: false, reason: "call_ended" }, { status: 410 });
       }
-      const payload = (await request.json()) as Record<string, unknown>;
       const sigType = typeof payload.signal_type === "string" ? payload.signal_type : "";
       if (sigType === "offer") {
         session.lastOffer = payload;
-        await this.ctx.storage.put("session", session);
-      } else if (sigType === "ice" && session.state === "ringing") {
-        if (session.pendingIce.length < 40) {
-          session.pendingIce.push(payload);
-          await this.ctx.storage.put("session", session);
-        }
+        session.answer = null;
+      } else if (sigType === "answer") {
+        session.answer = payload;
+      } else if (sigType === "ringing") {
+        session.ringing = true;
+      } else if (sigType === "ice") {
+        const list = payload.from_user_id === session.callerId
+          ? session.pendingIce
+          : (session.calleeIce ??= []);
+        list.push(payload);
+        if (list.length > 60) list.shift();
       }
+      await this.ctx.storage.put("session", session);
       return Response.json({ ok: true });
+    }
+
+    if (url.pathname === "/sync") {
+      const session = await this.ctx.storage.get<CallSessionState>("session");
+      const isCaller = url.searchParams.get("user") === session?.callerId;
+      return Response.json({
+        ringing: session?.ringing ?? false,
+        offer: isCaller ? null : session?.lastOffer ?? null,
+        answer: isCaller ? session?.answer ?? null : null,
+        ice: (isCaller ? session?.calleeIce : session?.pendingIce) ?? []
+      });
     }
 
     if (url.pathname === "/end" && request.method === "POST") {

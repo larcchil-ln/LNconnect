@@ -103,6 +103,15 @@ data class CallSignalPayloadDto(
 )
 
 @Serializable
+data class CallSyncResponse(
+    val state: String = "",
+    val ringing: Boolean = false,
+    val offer: CallSignalPayloadDto? = null,
+    val answer: CallSignalPayloadDto? = null,
+    val ice: List<CallSignalPayloadDto> = emptyList()
+)
+
+@Serializable
 data class CallSignalRequest(
     @SerialName("signal_type") val signalType: String,
     val sdp: String? = null,

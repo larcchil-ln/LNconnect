@@ -116,10 +116,16 @@ class CallRepository @Inject constructor(
             )
             if (sentViaWs) return
         }
-        runCatching {
-            chatApi.sendCallSignal(callId, request)
+        // Offer/answer/ICE yang gagal terkirim membuat panggilan tidak pernah tersambung: ulangi.
+        for (attempt in 1..3) {
+            val resp = runCatching { chatApi.sendCallSignal(callId, request) }.getOrNull()
+            if (resp != null && (resp.isSuccessful || resp.code() in 400..499)) return
+            kotlinx.coroutines.delay(attempt * 700L)
         }
     }
+
+    suspend fun syncCall(callId: String): com.lnconnect.app.data.api.CallSyncResponse? =
+        runCatching { chatApi.syncCall(callId).body() }.getOrNull()
 
     suspend fun saveIncomingCall(dto: CallRecordDto) {
         chatDao.upsertCall(dto.toEntity())
