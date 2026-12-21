@@ -37,7 +37,7 @@ import org.webrtc.EglBase
 import org.webrtc.VideoTrack
 import kotlin.math.roundToInt
 
-class StageVideo(val track: VideoTrack?, val filter: String, val mirror: Boolean)
+class StageVideo(val track: VideoTrack?, val filter: String, val mirror: Boolean, val fit: Boolean = false)
 
 /**
  * Dua video tetap hidup; menukar tampilan hanya menganimasikan ukuran dan posisinya,
@@ -138,18 +138,22 @@ fun CallVideoStage(
                         onClickLabel = if (isPip) "Tukar tampilan" else "Efek dan filter"
                     ) { if (isPip) pipTap() else mainTap?.invoke() }
             ) {
-                WebRtcVideoRenderer(
-                    videoTrack = video.track,
-                    eglBaseContext = eglContext,
-                    mirror = video.mirror,
-                    modifier = Modifier.fillMaxSize()
-                )
-                FaceFilterOverlay(
-                    track = video.track,
-                    filter = video.filter,
-                    mirror = video.mirror,
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (video.fit) {
+                    FittedVideo(video.track, eglContext, Modifier.fillMaxSize())
+                } else {
+                    WebRtcVideoRenderer(
+                        videoTrack = video.track,
+                        eglBaseContext = eglContext,
+                        mirror = video.mirror,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    FaceFilterOverlay(
+                        track = video.track,
+                        filter = video.filter,
+                        mirror = video.mirror,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 if (isPip) {
                     Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.35f), shape))
                 }

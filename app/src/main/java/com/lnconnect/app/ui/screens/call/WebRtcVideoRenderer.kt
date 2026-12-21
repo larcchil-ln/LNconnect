@@ -4,6 +4,11 @@ import android.content.Context
 import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import org.webrtc.VideoSink
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +31,7 @@ private class TextureVideoView(context: Context, egl: EglBase.Context) :
     TextureView(context), TextureView.SurfaceTextureListener {
 
     val renderer = EglRenderer("LNVideo")
+    var fit = false
 
     init {
         renderer.init(egl, EglBase.CONFIG_PLAIN, GlRectDrawer())
@@ -35,7 +41,8 @@ private class TextureVideoView(context: Context, egl: EglBase.Context) :
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         // Isi penuh bingkai (crop), sama dengan perhitungan FaceFilterOverlay.
-        if (bottom > top) renderer.setLayoutAspectRatio((right - left).toFloat() / (bottom - top))
+        if (fit) renderer.setLayoutAspectRatio(0f)
+        else if (bottom > top) renderer.setLayoutAspectRatio((right - left).toFloat() / (bottom - top))
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -59,7 +66,8 @@ fun WebRtcVideoRenderer(
     videoTrack: VideoTrack?,
     eglBaseContext: EglBase.Context?,
     modifier: Modifier = Modifier,
-    mirror: Boolean = false
+    mirror: Boolean = false,
+    fit: Boolean = false
 ) {
     if (eglBaseContext == null) return
 
@@ -85,10 +93,37 @@ fun WebRtcVideoRenderer(
         factory = { context ->
             TextureVideoView(context, eglBaseContext).also {
                 it.renderer.setMirror(mirror)
+                it.fit = fit
                 view = it
             }
         },
-        update = { it.renderer.setMirror(mirror) },
+        update = {
+            it.renderer.setMirror(mirror)
+            it.fit = fit
+            it.requestLayout()
+        },
         modifier = modifier
     )
+}
+
+/** Layar yang dibagikan ditampilkan utuh (tidak dipotong), dengan bilah kosong di sisi sisa. */
+@Composable
+fun FittedVideo(videoTrack: VideoTrack?, eglBaseContext: EglBase.Context?, modifier: Modifier = Modifier) {
+    var ratio by remember(videoTrack) { mutableStateOf(9f / 16f) }
+    DisposableEffect(videoTrack) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        var last = 0f
+        val sink = VideoSink { frame ->
+            val next = frame.rotatedWidth.toFloat() / frame.rotatedHeight
+            if (next != last) {
+                last = next
+                main.post { ratio = next }
+            }
+        }
+        runCatching { videoTrack?.addSink(sink) }
+        onDispose { runCatching { videoTrack?.removeSink(sink) } }
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        WebRtcVideoRenderer(videoTrack, eglBaseContext, Modifier.aspectRatio(ratio), fit = true)
+    }
 }

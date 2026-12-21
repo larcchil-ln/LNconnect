@@ -46,6 +46,7 @@ object LnIcons {
     val Minimize = icon("minimize", "M20 4l-6 6 M14 5v5h5 M4 20l6 -6 M5 14h5v5")
     val Expand = icon("expand", "M14 10l6 -6 M15 4h5v5 M10 14l-6 6 M4 15v5h5")
     val Pip = icon("pip", "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V7a2 2 0 0 1 2 -2z M12 12h6v4h-6z")
+    val ScreenShare = icon("screen_share", "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2z M8 21h8 M12 17v4 M12 13.5v-6 M9.5 10l2.5 -2.5l2.5 2.5")
     val Emote = icon("emote", "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0 M8 14c1 1.8 2.4 2.6 4 2.6s3 -.8 4 -2.6 M9 9.5v.5 M15 9.5v.5")
     val Filter = icon("filter", "M10 4l1.8 5.2L17 11l-5.2 1.8L10 18l-1.8 -5.2L3 11l5.2 -1.8z M18 3v4 M16 5h4 M18 16v4 M16 18h4")
     val None = icon("none", "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0 M5.6 5.6l12.8 12.8")

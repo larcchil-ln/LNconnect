@@ -84,7 +84,8 @@ class MainActivity : ComponentActivity() {
             // pindah app. Memanggil enterPictureInPictureMode() baru saat onUserLeaveHint sering terlambat
             // (tidak muncul di Android 15/16 dengan navigasi gestur).
             val pipEligible = activeCall?.let {
-                it.kind == "video" && (it.phase == CallPhase.CONNECTED || it.phase == CallPhase.CONNECTING)
+                (it.kind == "video" || it.remoteSharing) && !it.isSharingScreen && !it.screenPrompt &&
+                    (it.phase == CallPhase.CONNECTED || it.phase == CallPhase.CONNECTING)
             } == true
             LaunchedEffect(pipEligible) { updatePipParams(pipEligible) }
 
@@ -171,7 +172,8 @@ class MainActivity : ComponentActivity() {
         // Android 12+ memakai auto-enter (lihat updatePipParams). Cara lama hanya untuk Android 8-11.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         val active = callManager.activeCall.value
-        if (active != null && active.kind == "video" &&
+        if (active != null && (active.kind == "video" || active.remoteSharing) &&
+            !active.isSharingScreen && !active.screenPrompt &&
             (active.phase == CallPhase.CONNECTED || active.phase == CallPhase.CONNECTING)
         ) {
             enterVideoPipIfSupported()

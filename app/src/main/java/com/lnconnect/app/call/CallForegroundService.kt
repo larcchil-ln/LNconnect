@@ -32,6 +32,8 @@ interface CallServiceEntryPoint {
 
 class CallForegroundService : Service() {
 
+    private var inForeground = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -54,11 +56,18 @@ class CallForegroundService : Service() {
                 val hasCam = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                     PackageManager.PERMISSION_GRANTED
 
+                @Suppress("DEPRECATION")
+                val screenPermission = intent.getParcelableExtra<Intent>(EXTRA_SCREEN_PERMISSION)
+                val sharing = screenPermission != null || intent.getBooleanExtra(EXTRA_SHARING, false)
+
                 val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     var type = 0
                     if (hasMic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                     if (isVideo && hasCam) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                    if (sharing) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                     type
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sharing) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                 } else {
                     0
                 }
@@ -70,8 +79,13 @@ class CallForegroundService : Service() {
 
                 runCatching {
                     ServiceCompat.startForeground(this, NOTIF_ONGOING_ID, notification, fgsType)
+                }.onSuccess {
+                    inForeground = true
+                    screenPermission?.let { callManager.beginScreenShare(it) }
                 }.onFailure {
-                    stopSelf()
+                    // Gagal menambah berbagi layar tidak boleh mematikan service panggilan.
+                    if (screenPermission != null) callManager.screenShareFailed()
+                    if (!inForeground) stopSelf()
                 }
             }
             ACTION_DECLINE -> {
@@ -164,6 +178,8 @@ class CallForegroundService : Service() {
         const val ACTION_HANGUP = "com.lnconnect.app.action.CALL_HANGUP"
         const val ACTION_STOP = "com.lnconnect.app.action.CALL_STOP"
 
+        const val EXTRA_SCREEN_PERMISSION = "extra_screen_permission"
+        const val EXTRA_SHARING = "extra_sharing"
         const val EXTRA_STATUS = "extra_status"
         const val EXTRA_PEER_NAME = "extra_peer_name"
         const val EXTRA_IS_VIDEO = "extra_is_video"
