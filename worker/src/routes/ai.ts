@@ -1348,6 +1348,16 @@ async function elevenSpeech(env: Env, voiceId: string, text: string, lang: strin
   }
 }
 
+/** Alasan singkat (tanpa data rahasia) supaya penyebab gagal terlihat di layar mode suara. */
+function ttsReason(status: number, detail: string): string {
+  if (/unusual_activity/i.test(detail)) return "akun gratis diblokir";
+  if (/quota_exceeded|RESOURCE_EXHAUSTED/i.test(detail) || status === 429) return "kuota habis";
+  if (/paid_plan|payment_required/i.test(detail) || status === 402) return "butuh paket berbayar";
+  if (/api.?key/i.test(detail) || status === 401 || status === 403) return "API key ditolak";
+  if (status === 404) return "model/suara tidak ditemukan";
+  return status ? `error ${status}` : "tidak merespons";
+}
+
 aiRoutes.post("/ai/tts", async (c) => {
   const { userId } = c.get("auth");
   const options = voiceOptions(c.env);
@@ -1369,19 +1379,22 @@ aiRoutes.post("/ai/tts", async (c) => {
   const order = backup ? [chosen, backup] : [chosen];
   const lang = (parsed.data.lang ?? "").toLowerCase().split(/[-_]/)[0];
   let detail = "";
+  const reasons: string[] = [];
   for (const opt of order) {
     if (opt.provider === "gemini") {
       const r = await geminiTts(c.env, parsed.data.text, opt.voiceId);
       if (r.ok) return new Response(r.wav, { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store" } });
       detail = `gemini ${r.status} ${r.detail}`;
       console.error("Gemini TTS failed:", detail);
+      reasons.push(`Gemini: ${ttsReason(r.status, r.detail)}`);
     } else {
       const r = await elevenSpeech(c.env, opt.voiceId, parsed.data.text, lang);
       if (r.audio) return new Response(r.audio.body, { headers: { "Content-Type": r.audio.contentType, "Cache-Control": "no-store" } });
       detail = r.detail;
+      reasons.push(`ElevenLabs: ${ttsReason(Number(/^elevenlabs (\d{3})/.exec(r.detail)?.[1] ?? 0), r.detail)}`);
     }
   }
-  return c.json({ error: "tts_failed", message: "Suara LN AI sedang tidak tersedia.", detail: detail.slice(0, 300) }, 502);
+  return c.json({ error: "tts_failed", message: `Suara LN AI gagal (${reasons.join(", ")}).`, detail: detail.slice(0, 300) }, 502);
 });
 
 // ---------- Ambil gambar riwayat (hanya milik pengguna sendiri) ----------
